@@ -16,10 +16,10 @@ import _ from "lodash";
 import Markdown from 'markdown-to-jsx';
 import * as React from 'react';
 
-const MarkdownImageContext = React.createContext({});
+const MarkdownImageContext = React.createContext({ images: {}, maxWidth: 100 });
 
 const MarkdownImage = ({ src, alt, ...props }) => {
-    const images = React.useContext(MarkdownImageContext);
+    const { images, maxWidth } = React.useContext(MarkdownImageContext);
 
     return (
         <Box
@@ -29,11 +29,12 @@ const MarkdownImage = ({ src, alt, ...props }) => {
             {...props}
             sx={{
                 display: 'block',
-                maxWidth: '100%',
+                maxWidth: `${maxWidth}%`,
                 maxHeight: '60vh',
                 width: 'auto',
                 height: 'auto',
-                my: 2,
+                mx: 'auto',
+                my: 1,
                 borderRadius: '6px'
             }}
         />
@@ -110,7 +111,10 @@ export default function TestDialog(props) {
                             </Typography>
                         )}
                         {_.get(data, 'markdown', '') && (
-                            <MarkdownImageContext.Provider value={_.get(data, 'markdown_images', {})}>
+                            <MarkdownImageContext.Provider value={{
+                                images: _.get(data, 'markdown_images', {}),
+                                maxWidth: _.get(data, 'image_max_width', 100)
+                            }}>
                                 <Box data-testid="dialog-markdown" sx={{ color: 'text.primary', overflowWrap: 'anywhere' }}>
                                     <Markdown options={createMarkdownOptions(theme)}>
                                         {_.get(data, 'markdown', '')}
@@ -132,6 +136,7 @@ export default function TestDialog(props) {
                             }}>
                                 <JsonForms
                                     schema={_.get(data, 'schema', { "type": "object", "properties": {} })}
+                                    uischema={_.get(data, 'uischema', undefined)}
                                     data={responseData}
                                     renderers={materialRenderers}
                                     cells={materialCells}

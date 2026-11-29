@@ -2,7 +2,13 @@ import { createTheme, ThemeProvider } from '@mui/material/styles';
 import '@testing-library/jest-dom';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { JsonForms } from '@jsonforms/react';
 import TestDialog from '../app/components/TestDialog';
+
+jest.mock('@jsonforms/react', () => ({
+    ...jest.requireActual('@jsonforms/react'),
+    JsonForms: jest.fn(() => null)
+}));
 
 const base = { show: true, title: '', text: '', responses: [], progress: 0 };
 
@@ -45,6 +51,43 @@ test('renders markdown images from the packaged image map', () => {
         'src',
         'data:image/png;base64,cG5n'
     );
+});
+
+test('applies the configured markdown image width', () => {
+    renderDialog({
+        markdown: '![Fixture wiring](fixture.png)',
+        markdown_images: { 'fixture.png': 'data:image/png;base64,cG5n' },
+        image_max_width: 82
+    });
+
+    expect(screen.getByRole('img', { name: 'Fixture wiring' })).toHaveStyle({
+        maxWidth: '82%'
+    });
+});
+
+test('renders controls from a horizontal UI schema', () => {
+    const uischema = {
+        type: 'HorizontalLayout',
+        elements: [
+            { type: 'Control', scope: '#/properties/connector_1' },
+            { type: 'Control', scope: '#/properties/connector_2' }
+        ]
+    };
+    renderDialog({
+        schema: {
+            type: 'object',
+            properties: {
+                connector_1: { type: 'boolean', title: '1 — JTAG' },
+                connector_2: { type: 'boolean', title: '2 — Power' }
+            }
+        },
+        uischema,
+        defaults: { connector_1: false, connector_2: false }
+    });
+
+    expect(JsonForms.mock.calls.at(-1)[0]).toEqual(expect.objectContaining({
+        uischema
+    }));
 });
 
 test('uses high-contrast text in dark mode', () => {

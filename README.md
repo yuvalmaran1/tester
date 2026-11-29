@@ -76,7 +76,7 @@ pip install -e .
 
 ### Publishing a release
 
-Push a version tag; the `Release` workflow builds the frontend, builds the wheel/sdist with the tag's version, runs the tests and attaches the files to a GitHub Release:
+Push a version tag; the `Release` workflow builds the wheel/sdist with the tag's version, runs the tests and attaches the files to a GitHub Release. CI does not build the frontend, so run `npm run build` in `tester-frontend/` and commit `tester/frontend/` before tagging:
 
 ```bash
 git tag v1.2.0
