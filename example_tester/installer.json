@@ -7,7 +7,7 @@
     "publisher": "Example Corp",
     "entry": "example_tester.py",
     "requirements": "requirements.txt",
-    "exclude": ["example_tester_code_duts.py", "example_tester_postgres.py"],
+    "exclude": ["example_tester_code_duts.py", "example_tester_postgres.py", "release-workflow.yml", "manual/**"],
     // Copied to C:\ProgramData\SmartSensorBoardTester on first install only.
     // Leave this out to have the station configured from the setup screen instead.
     "data_files": ["station.json"],

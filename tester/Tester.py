@@ -56,7 +56,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self.assets = None
         self._load_station_config()
 
-        self.duts = self.populate_duts(json.load(open(config.duts_file,'r')))
+        self.duts = self.populate_duts(json.load(open(config.duts_file,'r', encoding='utf-8-sig')))
         with open(config.duts_file, 'rb') as _f:
             self.config_hash = hashlib.sha256(_f.read()).hexdigest()
         self.duts_path = pathlib.Path(config.duts_file).parent.resolve()
@@ -293,7 +293,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         with self._reload_lock:
             dut_name = self.active_dut.name if self.active_dut else None
             program_name = self.active_program.name if self.active_program else None
-            with open(self.config.duts_file, 'r') as config_file:
+            with open(self.config.duts_file, 'r', encoding='utf-8-sig') as config_file:
                 new_duts = self.populate_duts(json.load(config_file))
             if not new_duts:
                 raise ValueError("DUT configuration must contain at least one DUT")

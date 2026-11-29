@@ -748,9 +748,9 @@ class TestReport:
 
         temp_dir = tempfile.TemporaryDirectory()
         log_filename = os.path.join(temp_dir.name, 'tester.log')
-        with open(log_filename, 'w') as f:
+        with open(log_filename, 'w', encoding='utf-8') as f:
             f.writelines(self.run.log)
-        with open(log_filename, 'r') as f:
+        with open(log_filename, 'r', encoding='utf-8') as f:
             log_b64 = base64.b64encode(f.read().encode()).decode()
         html += (f'<a href="data:text/plain;base64,{log_b64}" download="tester.log" '
                  f'class="btn-download">{dl_svg} tester.log</a>')

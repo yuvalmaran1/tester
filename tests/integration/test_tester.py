@@ -874,3 +874,24 @@ def test_admin_only_program_cannot_be_run_by_operator(make_tester):
     rsp = t._request_handler({"cmd": "run", "dut": "Test DUT", "program": "Calibration"})
     assert rsp["code"] == 403
     assert not t.running
+
+
+# ── File encoding ─────────────────────────────────────────────────────────────
+
+def test_config_files_with_bom_and_non_ascii_text_load_on_any_windows_locale(make_tester, tmp_path):
+    import copy
+    from conftest import DUTS_STANDARD
+    from tester.StationConfig import load_station_file
+    t = make_tester()
+    duts = copy.deepcopy(DUTS_STANDARD)
+    duts["duts"][0]["description"] = "Board at 25 °C — לוח"
+    # utf-8-sig writes the BOM that Windows editors / PowerShell 5 add
+    with open(t.config.duts_file, "w", encoding="utf-8-sig") as f:
+        f.write(json.dumps(duts, ensure_ascii=False))
+    station = tmp_path / "station.json"
+    station.write_text('{"note": "מעבדה °C"}', encoding="utf-8-sig")
+
+    t._rebuild_duts()
+
+    assert t.duts[0].description == "Board at 25 °C — לוח"
+    assert load_station_file(station) == {"note": "מעבדה °C"}

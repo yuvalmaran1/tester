@@ -63,7 +63,7 @@ class TestDialog(metaclass=Singleton):
         if markdown_path.suffix.lower() != '.md':
             raise ValueError('markdown_file must reference a .md file')
 
-        markdown = markdown_path.read_text(encoding='utf-8')
+        markdown = markdown_path.read_text(encoding='utf-8-sig')
         images = {}
         for match in cls._MARKDOWN_IMAGE.finditer(markdown):
             source = match.group(1) or match.group(2)

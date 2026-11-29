@@ -53,7 +53,7 @@ class Dut:
         for t in test_suites:
             ts_path = t.get('path', None)
             if ts_path:
-                fp = open(ts_path,'r')
+                fp = open(ts_path,'r', encoding='utf-8-sig')
                 ts_obj = json.load(fp)
                 fp.close()
             else:

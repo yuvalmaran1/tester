@@ -68,7 +68,7 @@ class InstallerConfig(BaseModel):
 
     @classmethod
     def load(cls, path) -> "InstallerConfig":
-        with open(path, 'r', encoding='utf-8') as f:
+        with open(path, 'r', encoding='utf-8-sig') as f:
             return cls.model_validate(json.load(f))
 
 
@@ -301,7 +301,10 @@ def build(config_path, output_dir="dist", version=None, cache_dir=None, python_z
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dest)
     if cfg.manual is not None:
-        build_manual_for(cfg, project, files_dir / "app" / MANUAL_FILE, version)
+        manual = build_manual_for(cfg, project, files_dir / "app" / MANUAL_FILE, version)
+        # Also publish the manual next to the installer (release asset)
+        output.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(manual, output / f"{cfg.app_id}-{version}-user-manual.pdf")
     (files_dir / "launcher.py").write_text(templates.LAUNCHER.format(
         name=cfg.name, entry=Path(cfg.entry).as_posix(), app_id=cfg.app_id, port=str(cfg.port),
         host="0.0.0.0" if cfg.network == "lan" else "127.0.0.1"),

@@ -249,7 +249,7 @@ def _test_notes(tc: dict) -> str:
 
 
 def duts_flowables(duts_path: Path, styles):
-    data = json.loads(duts_path.read_text(encoding="utf-8"))
+    data = json.loads(duts_path.read_text(encoding="utf-8-sig"))
     flow = [PageBreak(), _Heading("Devices and test programs", styles["h1"], 0),
             Paragraph("The devices this tester can test, their test programs, and every test with its limits. "
                       "A unit passes a test when the measured value is within the limits shown.", styles["body"])]
@@ -412,7 +412,7 @@ def build_manual(project: Path, output: Path, *, name: str, version: str, publis
         story += markdown_flowables(chapter, styles, replacements=replacements)
     for rel in config.chapters:
         path = project / rel
-        story += markdown_flowables(path.read_text(encoding="utf-8"), styles, base_dir=path.parent,
+        story += markdown_flowables(path.read_text(encoding="utf-8-sig"), styles, base_dir=path.parent,
                                     replacements=replacements)
     if config.duts and (project / config.duts).is_file():
         story += duts_flowables(project / config.duts, styles)

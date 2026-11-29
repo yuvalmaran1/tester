@@ -41,7 +41,7 @@ When the tester runs from source, both resolve to the folder of the started scri
 Everything the tester imports, including the framework itself, pinned to a release:
 
 ```text
-tester @ git+https://github.com/yuvalmaran1/tester@v1.0.3
+tester @ git+https://github.com/yuvalmaran1/tester@v1.1.0
 pyvisa==1.14.1
 ```
 
@@ -120,7 +120,7 @@ pip install -r requirements.txt        # from the tester's folder; includes the 
 python -m tester.package build installer.json --version 1.2.0
 ```
 
-The setup file is written to `dist\<app_id>-<version>-setup.exe`. Options:
+The setup file is written to `dist\<app_id>-<version>-setup.exe`; with a `manual` section the PDF is also written to `dist\<app_id>-<version>-user-manual.pdf`. Options:
 
 | Option | Description |
 |---|---|
@@ -154,14 +154,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
   installer:
     needs: release
-    uses: yuvalmaran1/tester/.github/workflows/build-installer.yml@v1.0.3
+    uses: yuvalmaran1/tester/.github/workflows/build-installer.yml@v1.1.0
     with:
       installer-config: installer.json   # default
       python-version: "3.13"             # default
       release: true
 ```
 
-The installer version is the tag without its leading `v`. Without `release: true` the installer is only uploaded as a workflow artifact. The calling repository must be able to read this repository's workflows (public repository, or [shared access](https://docs.github.com/en/actions/sharing-automations/sharing-actions-and-workflows-with-your-organization)).
+The installer version is the tag without its leading `v`. The release gets `<app_id>-<version>-setup.exe` and, if `installer.json` has a `manual` section, `<app_id>-<version>-user-manual.pdf`. Without `release: true` both are only uploaded as a workflow artifact. The calling repository must be able to read this repository's workflows (public repository, or [shared access](https://docs.github.com/en/actions/sharing-automations/sharing-actions-and-workflows-with-your-organization)).
 
 This repository's own release builds `example_tester/installer.json` the same way.
 
