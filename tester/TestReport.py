@@ -825,18 +825,18 @@ class TestReport:
         bold = base64.b64encode((font_dir / "VeraBd.ttf").read_bytes()).decode()
         font_faces = (
             f"@font-face{{font-family:'Vera Sans';src:url(data:font/ttf;base64,{regular}) "
-            "format('truetype');font-weight:400;font-style:normal}}\n"
+            "format('truetype');font-weight:400;font-style:normal}\n"
             f"@font-face{{font-family:'Vera Sans';src:url(data:font/ttf;base64,{bold}) "
-            "format('truetype');font-weight:700;font-style:normal}}\n"
+            "format('truetype');font-weight:700;font-style:normal}\n"
         )
         return font_faces + """
 :root{
-  --bg:#f8fafc;--surface:#ffffff;--surface-2:#eef2ff;
-  --border:#d8e0ea;--border-soft:rgba(216,224,234,.8);
-  --text:#172033;--text-body:#334155;--muted:#526077;
+  --bg:#eef1f6;--surface:#ffffff;--surface-2:#e0e7ff;
+  --border:#c9d2de;--border-soft:#e2e8f0;
+  --text:#172033;--text-body:#334155;--muted:#4b5a70;
   --primary:#4f46e5;--primary-text:#4f46e5;--primary-strong:#4338ca;
   --primary-hover:rgba(79,70,229,.08);--btn-border:rgba(79,70,229,.35);
-  --header-from:#ffffff;--header-to:#eef2ff;
+  --header-from:#ffffff;--header-to:#e0e7ff;
   color-scheme:light}
 html[data-theme="dark"]{
   --bg:#0d1117;--surface:#161b2e;--surface-2:#1a2035;

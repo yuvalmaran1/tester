@@ -109,3 +109,14 @@ def test_generate_pdf_includes_numeric2d_plot():
     assert len(drawing.contents) > 20
     assert pdf.startswith(b"%PDF-")
     assert len(pdf) > 3000
+
+def test_report_css_braces_are_balanced_so_light_theme_variables_apply():
+    # A stray "}" after the embedded @font-face rules made browsers drop the light
+    # theme's :root variables (white-on-white report in light mode).
+    css = Report._get_css()
+    depth = 0
+    for ch in css:
+        depth += {"{": 1, "}": -1}.get(ch, 0)
+        assert depth >= 0
+    assert depth == 0
+    assert ":root{" in css

@@ -6,10 +6,11 @@
 
 :root {
     color-scheme: light;
-    --bg-base: #f8fafc;
+    --bg-base: #eef1f6;
     --bg-card: #ffffff;
-    --bg-elevated: #eef2f7;
-    --border: #d8e0ea;
+    --bg-elevated: #e3e8f0;
+    --border: #c9d2de;
+    --border-soft: #e2e8f0;
     --text-primary: #172033;
     --text-secondary: #526077;
     --text-muted: #64748b;
@@ -31,6 +32,7 @@
     --bg-card: #161b2e;
     --bg-elevated: #1e2640;
     --border: #2d3748;
+    --border-soft: rgba(45, 55, 72, 0.6);
     --text-primary: #e2e8f0;
     --text-secondary: #8b9eb0;
     --text-muted: #94a3b8;
@@ -138,7 +140,7 @@ body {
 }
 
 .MuiTableBody-root .MuiTableCell-root {
-    border-bottom: 1px solid rgba(45, 55, 72, 0.6) !important;
+    border-bottom: 1px solid var(--border-soft) !important;
     color: var(--text-primary) !important;
 }
 
