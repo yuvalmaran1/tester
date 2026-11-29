@@ -63,6 +63,7 @@ class TesterRequest(Enum):
     StationConfig = "station_config"
     SaveStationConfig = "save_station_config"
     SaveStationConfigResult = "save_station_config_result"
+    RetryInit = "retry_init"
     SetSerial = "set_serial"
     SerialNumber = "serial_number"
 
@@ -105,6 +106,7 @@ class TesterIf:
         self.clear_database_handler = None
         self.get_station_config_handler = None
         self.save_station_config_handler = None
+        self.retry_init_handler = None
         self.set_serial_handler = None
         self.register_request('connect', self._connect_handler)
         self.register_request('disconnect', self._disconnect_handler)
@@ -127,6 +129,7 @@ class TesterIf:
         self.register_request(TesterRequest.ClearDatabase.value, self._clear_database_handler)
         self.register_request(TesterRequest.GetStationConfig.value, self._get_station_config_handler)
         self.register_request(TesterRequest.SaveStationConfig.value, self._save_station_config_handler)
+        self.register_request(TesterRequest.RetryInit.value, self._retry_init_handler)
         self.register_request(TesterRequest.SetSerial.value, self._set_serial_handler)
         self._add_endpoints()
         log_handler = SocketLogHandler(self)
@@ -252,7 +255,12 @@ class TesterIf:
     def _request_handler(self):
         if request.method == 'GET':
             state = self.get_state_handler()
-            return Response(json.dumps(state["tester"]), mimetype="text/json")
+            tester = state["tester"]
+            if tester.get("ready", True):
+                return Response(json.dumps(tester), mimetype="text/json")
+            # 503 tells REST clients the tester cannot run tests; the body says why
+            body = dict(tester, error=tester.get("setup_error") or "Tester not ready")
+            return Response(json.dumps(body), status=503, mimetype="text/json")
         elif request.method == 'POST' and self.request_handler:
             rsp = self.request_handler(request.json)
             if rsp:
@@ -414,6 +422,10 @@ class TesterIf:
     def _save_station_config_handler(self, data=None):
         if self.save_station_config_handler:
             self.save_station_config_handler(data)
+
+    def _retry_init_handler(self, data=None):
+        if self.retry_init_handler:
+            self.retry_init_handler()
 
     def _set_serial_handler(self, data):
         if self.set_serial_handler:

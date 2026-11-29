@@ -56,14 +56,21 @@ export default function Sidebar() {
     const [operator, setOperator] = useState(undefined); // undefined = not yet received
     const [companyName, setCompanyName] = useState('');
     const [hasCompanyLogo, setHasCompanyLogo] = useState(false);
-    const [setupRequired, setSetupRequired] = useState(false);
+    const [setup, setSetup] = useState(null);
 
     useEffect(() => {
         const applyBranding = (tester) => {
             if (!tester) return;
             if ('company_name' in tester) setCompanyName(tester.company_name || '');
             if ('company_logo' in tester) setHasCompanyLogo(Boolean(tester.company_logo));
-            if ('setup_required' in tester) setSetupRequired(Boolean(tester.setup_required));
+            if ('setup_required' in tester) {
+                setSetup(tester.setup_required ? {
+                    reason: tester.setup_reason,
+                    error: tester.setup_error,
+                    errors: tester.setup_errors || [],
+                    detail: tester.setup_detail,
+                } : null);
+            }
         };
         const onTester = (data) => {
             if (data?.name) setTesterName(data.name);
@@ -98,7 +105,7 @@ export default function Sidebar() {
             }}
         >
             <LoginDialog show={operator === null} />
-            <SetupScreen show={setupRequired} operator={operator} testerName={testerName} onLogout={handleLogout} />
+            <SetupScreen setup={setup} operator={operator} testerName={testerName} onLogout={handleLogout} />
 
             {/* Brand */}
             <div style={{ borderBottom: `1px solid ${theme.palette.divider}`, padding: '1rem 1.25rem' }}>

@@ -182,11 +182,16 @@ def _close(self, assets: MyAssets) -> None:
     assets.instrument.close()
 ```
 
-### Setup mode (first run)
+### Setup mode and initialization failures
 
-With the UI enabled, the tester does not exit when `station.json` is missing or invalid, or when `_init()` raises (e.g. an instrument is unreachable). It starts in **setup mode** instead: the web UI shows a full-screen **Station setup** form to any logged-in admin (with the reason and per-field errors), and runs are refused until a valid configuration is saved and hardware initializes. If the default `admin`/`admin` account is still in use, the setup form also requires choosing a new admin password.
+The tester never exits because of its station configuration or hardware. When `station.json` is missing or invalid, or `_init()` raises (e.g. an instrument is unreachable), the exception is caught and logged with its traceback, and the tester keeps running in **setup mode**:
 
-Headless testers (`ui=False`) keep the previous behaviour and raise the error.
+- Runs are refused — from the UI, from `tester.run()` (raises `RuntimeError("tester not ready: …")`) and from the REST API (`503`, see [Programmatic Control](#9-programmatic-control-no-ui)).
+- The web UI shows a full-screen overlay on every page. For a failed `_init()` it reads **Tester initialization failed** with the exception type and message, an expandable traceback, and a **Retry initialization** button for any logged-in operator (useful after powering on an instrument). For a missing or invalid file it shows **Station setup** with per-field errors.
+- Admins also get the station settings form in the overlay. Saving a valid configuration re-runs `_init()`; if it succeeds the overlay disappears.
+- If the default `admin`/`admin` account is still in use, saving also requires choosing a new admin password.
+
+This applies to headless testers (`ui=False`) as well; check `tester.setup_required` / `tester.setup_error` after construction.
 
 ### Traceability
 
@@ -391,6 +396,16 @@ A program selects an ordered subset of a DUT's suites, optionally customising th
 
 The same suite can appear multiple times in one program, with different `attr` overrides or repeated via `reps`.
 
+### Admin-only programs
+
+Set `"admin_only": true` on a program (e.g. calibration or engineering programs) to restrict it to operators with the `admin` role:
+
+```jsonc
+{ "name": "Calibration", "admin_only": true, "testsuites": ["Calibration"] }
+```
+
+Admin-only programs are hidden from the program list for other operators and cannot be selected or run by them — the backend refuses the run from the UI and returns `403` from the REST API. When an admin logs out while such a program is selected, the tester switches to the first program the next operator may use.
+
 ### Suite repetitions
 
 ```jsonc
@@ -498,4 +513,12 @@ The framework also exposes a REST endpoint for external automation. POST to `/re
 { "cmd": "run", "dut": "Board Rev A", "program": "Production", "attr": {"fw_version": "2.0.1"} }
 ```
 
-Returns `200` with a message, or `500` with an error description.
+Returns `200` with a message, or `500` with an error description. Other status codes:
+
+| Code | Meaning |
+|---|---|
+| `401` | Login is required and no operator is logged in |
+| `403` | The program is admin-only and the logged-in operator is not an admin |
+| `503` | The tester is not ready (setup mode / initialization failed); the body is the reason, e.g. `Tester initialization failed: ConnectionError: PSU not reachable` |
+
+`GET /req/` returns the tester status as JSON. It responds `200` when the tester can run tests, and `503` when it cannot — the JSON body then includes `"ready": false`, `"setup_reason"` (`missing_config`, `invalid_config` or `init_failed`) and `"error"` with the reason.

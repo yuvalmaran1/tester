@@ -154,11 +154,12 @@ class RunExecutorMixin:
             if self.running:
                 raise RuntimeError("Test already running")
 
-            if self.setup_required:
-                raise RuntimeError("station setup required")
+            if self.setup_required or self.station_busy:
+                raise RuntimeError(f"tester not ready: {self.not_ready_message()}")
 
-            if self.station_busy:
-                raise RuntimeError("station configuration is being applied")
+            if not self._program_allowed(self.active_program):
+                raise PermissionError(
+                    f"program '{self.active_program.name}' can only be run by an administrator")
 
             if self.active_program.sn_generator is None and not self.serial_number:
                 raise ValueError("serial number is required")

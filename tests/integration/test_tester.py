@@ -808,3 +808,69 @@ def test_clear_database_handler_blocked_while_running(make_tester):
 
     assert len(json.loads(t.db.get_runs())) == 1
     assert events[-1][1]["success"] is False
+
+
+# ?? Admin-only programs ???????????????????????????????????????????????????????
+
+def _duts_with_admin_program():
+    import copy
+    from conftest import DUTS_STANDARD
+    duts = copy.deepcopy(DUTS_STANDARD)
+    progs = duts["duts"][0]["programs"]
+    admin_prog = copy.deepcopy(progs[0])
+    admin_prog["name"] = "Calibration"
+    admin_prog["admin_only"] = True
+    progs.append(admin_prog)
+    return duts
+
+
+def _login_operator(t):
+    t.db.add_operator("operator", "Operator", hash_password("password"), "operator")
+    t._login_handler({"username": "operator", "password": "password"})
+
+
+def test_admin_only_program_hidden_and_not_selectable_for_operators(make_tester):
+    t = make_tester(_duts_with_admin_program(), require_login=True)
+    _login_operator(t)
+
+    assert t.state["programs"] == ["Test Program"]
+    t._set_program_handler({"program": "Calibration"})
+    assert t.active_program.name == "Test Program"
+
+
+def test_admin_only_program_available_to_admin(make_tester):
+    t = make_tester(_duts_with_admin_program(), require_login=True)
+    t._login_handler({"username": "admin", "password": "admin"})
+
+    assert t.state["programs"] == ["Test Program", "Calibration"]
+    t._set_program_handler({"program": "Calibration"})
+    assert t.active_program.name == "Calibration"
+    t.serial_number = "SN-1"
+    t.run()
+    t.wait_for_test_end()
+
+
+def test_logout_leaves_admin_only_program(make_tester):
+    t = make_tester(_duts_with_admin_program(), require_login=True)
+    t._login_handler({"username": "admin", "password": "admin"})
+    t._set_program_handler({"program": "Calibration"})
+
+    t._logout_handler()
+    _login_operator(t)
+
+    assert t.active_program.name == "Test Program"
+    assert "Calibration" not in t.state["programs"]
+
+
+def test_admin_only_program_cannot_be_run_by_operator(make_tester):
+    t = make_tester(_duts_with_admin_program(), require_login=True)
+    t._login_handler({"username": "admin", "password": "admin"})
+    t._set_program_handler({"program": "Calibration"})
+    t.current_operator = {"id": 99, "username": "op", "role": "operator"}
+    t.serial_number = "SN-1"
+
+    with pytest.raises(PermissionError):
+        t.run()
+    rsp = t._request_handler({"cmd": "run", "dut": "Test DUT", "program": "Calibration"})
+    assert rsp["code"] == 403
+    assert not t.running

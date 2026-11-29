@@ -85,7 +85,7 @@ def test_missing_station_file_enters_setup_mode(make_hw_tester):
     assert "not found" in t.setup_error
     assert t.assets is None
     assert t.state["tester"]["setup_required"] is True
-    with pytest.raises(RuntimeError, match="setup required"):
+    with pytest.raises(RuntimeError, match="not ready: Station configuration file not found"):
         t.run()
     assert t._request_handler({"cmd": "run"})["code"] == 503
 
@@ -105,9 +105,63 @@ def test_failing_hardware_init_enters_setup_mode(make_hw_tester):
     assert "PSU not reachable" in t.setup_error
 
 
-def test_headless_tester_still_raises_on_invalid_station_file(make_hw_tester):
-    with pytest.raises(ValidationError):
-        make_hw_tester(station={"channels": 2}, ui=False)
+def test_headless_tester_does_not_crash_on_invalid_station_file(make_hw_tester):
+    t = make_hw_tester(station={"channels": 2}, ui=False)
+
+    assert t.setup_required
+    assert t.setup_reason == "invalid_config"
+    with pytest.raises(RuntimeError, match="not ready: Station configuration is invalid"):
+        t.run()
+
+
+def test_init_exception_is_caught_and_reported(make_hw_tester):
+    HwTester.fail_init = True
+    t = make_hw_tester(station={"psu_address": "10.0.0.1"}, ui=False)
+
+    tester_state = t.state["tester"]
+    assert tester_state["setup_reason"] == "init_failed"
+    assert tester_state["ready"] is False
+    assert tester_state["setup_error"] == "Tester initialization failed: ConnectionError: PSU not reachable"
+    assert "Traceback" in tester_state["setup_detail"]
+
+
+def test_rest_api_reports_init_failure_with_503(make_hw_tester):
+    HwTester.fail_init = True
+    t = make_hw_tester(station={"psu_address": "10.0.0.1"})
+    t.interface.get_state_handler = lambda: t.state
+    client = t.interface.app.test_client()
+
+    get = client.get("/req/")
+    post = client.post("/req/", json={"cmd": "run", "dut": "Test DUT", "program": "Test Program"})
+
+    assert get.status_code == 503
+    assert "PSU not reachable" in json.loads(get.data)["error"]
+    assert post.status_code == 503
+    assert "PSU not reachable" in post.get_data(as_text=True)
+
+
+def test_rest_api_reports_ready_tester_with_200(make_hw_tester):
+    t = make_hw_tester(station={"psu_address": "10.0.0.1"})
+    t.interface.get_state_handler = lambda: t.state
+
+    response = t.interface.app.test_client().get("/req/")
+
+    assert response.status_code == 200
+    assert json.loads(response.data)["ready"] is True
+
+
+def test_retry_init_recovers_after_hardware_becomes_available(make_hw_tester):
+    HwTester.fail_init = True
+    t = make_hw_tester(station={"psu_address": "10.0.0.1"})
+    assert t.setup_required
+
+    HwTester.fail_init = False
+    t._retry_init_handler()
+
+    assert not t.setup_required
+    assert t.assets == {"psu": "10.0.0.1"}
+    assert t.active_program.testsuites[0].testcases[0].assets == {"psu": "10.0.0.1"}
+    assert t.state["tester"]["ready"] is True
 
 
 # ── Reading the configuration ─────────────────────────────────────────────────

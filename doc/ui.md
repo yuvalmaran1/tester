@@ -48,9 +48,14 @@ Visible to operators with the `admin` role via the **Admin Panel** link in the s
 
 A form for this station's `station.json`, generated from the tester's `StationConfig` model. **Save and apply** validates the values, backs up the previous file, writes the new one and re-initializes the hardware. See [Station Configuration](user-guide.md#3-station-configuration).
 
-### Station setup screen
+### Not-ready overlay (setup / initialization failed)
 
-If `station.json` is missing or invalid, or hardware initialization fails, every page shows a full-screen **Station setup** form instead (admins only; other operators are asked to get an admin). On a fresh install it also requires replacing the default `admin` password. Runs are refused until setup is completed.
+While the tester cannot run tests, every page is covered by a full-screen overlay (shown even before login, with the login dialog on top):
+
+- **Tester initialization failed** — `_init()` raised. Shows the exception type and message, an expandable traceback, and a **Retry initialization** button for logged-in operators.
+- **Station setup** — `station.json` is missing or invalid; shows the reason and per-field errors.
+
+Admins additionally get the station settings form in the overlay; other operators are told to get an admin. On a fresh install, saving also requires replacing the default `admin` password. Runs are refused until the tester is ready. See [Setup mode](user-guide.md#setup-mode-and-initialization-failures).
 
 ### Clear database
 

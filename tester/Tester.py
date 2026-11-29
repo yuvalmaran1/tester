@@ -1,4 +1,5 @@
 import hashlib
+import traceback
 import pathlib
 import copy
 import pyjson5 as json
@@ -47,11 +48,9 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self.station_cls = config.station_config_class or StationConfig
         self.station_config: StationConfig = self.station_cls.model_construct()
         self.station_config_hash = ''
-        self.setup_required = False
         self.station_busy = False
         self._run_state_lock = Lock()
-        self.setup_error = None
-        self.setup_errors = []
+        self._clear_setup()
         self.assets = None
         self._load_station_config()
 
@@ -119,6 +118,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self.interface.clear_database_handler = self._clear_database_handler
         self.interface.get_station_config_handler = self._get_station_config_handler
         self.interface.save_station_config_handler = self._save_station_config_handler
+        self.interface.retry_init_handler = self._retry_init_handler
         self.interface.set_serial_handler = self._set_serial_handler
         self._generate_state()
         self.select_dut(next(iter(self.duts)).name)
@@ -133,10 +133,14 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
             dut_list.append(Dut.from_dict(dut, self.assets, debug_reload=self.config.debug_reload))
         return dut_list
 
+    def _program_allowed(self, program) -> bool:
+        return not program.admin_only or self._is_admin()
+
     def select_program(self, program_name: str, reset_attr = True):
         if not self.active_dut:
             raise ValueError("No DUT selected")
-        program = next((p for p in self.active_dut.programs if p.name == program_name), next(iter(p for p in self.active_dut.programs)))
+        allowed = [p for p in self.active_dut.programs if self._program_allowed(p)] or self.active_dut.programs
+        program = next((p for p in allowed if p.name == program_name), allowed[0])
 
         # Preserve user's checkbox states if we have an existing active_program
         user_skip_states = {}
@@ -207,7 +211,10 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
     def _start_run_handler(self):
         if not self._is_authenticated() or self.setup_required or self.station_busy:
             return
-        self.run()
+        try:
+            self.run()
+        except PermissionError as e:
+            self.logger.warning(f"Run refused: {e}")
 
     def _stop_run_handler(self):
         if self.running and not self.abort_run:
@@ -366,6 +373,10 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
             return {"code": 401, "data": "Authentication required"}
         cmd = req.get('cmd', None)
 
+        not_ready = self.not_ready_message()
+        if not_ready and cmd != 'stop':
+            return {"code": 503, "data": not_ready}
+
         if cmd == 'run':
             dut = req.get('dut', "")
             program = req.get('program', "")
@@ -374,13 +385,16 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
             if self.running:
                 return {"code": 500, "data": "Tester Already Running"}
 
-            if self.setup_required or self.station_busy:
-                return {"code": 503, "data": "Station setup required"}
-
             try:
                 self.select_dut(dut)
             except:
                 return {"code": 500, "data": f"DUT {dut} not found"}
+
+            requested = next((p for p in self.active_dut.programs if p.name == program), None)
+            if requested is None:
+                return {"code": 500, "data": f"Program {program} not found for DUT {dut}"}
+            if not self._program_allowed(requested):
+                return {"code": 403, "data": f"Program {program} can only be run by an administrator"}
 
             try:
                 self.select_program(program)
@@ -438,6 +452,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
             if self.active_program and not self.serial_number:
                 self._set_program_serial_default()
             self._update_tester()
+            self._refresh_program_access()
             self.interface.emit_event(TesterRequest.LoginResult.value, {'success': True, 'operator': self.current_operator})
             self.logger.info(f"Operator '{username}' logged in")
         else:
@@ -454,6 +469,15 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         ):
             self.serial_number = ''
         self._update_tester()
+        self._refresh_program_access()
+
+    def _refresh_program_access(self):
+        """Re-publish the program list and leave an admin-only program when the operator changes."""
+        if not self.active_dut:
+            return
+        if self.active_program and not self.running and not self._program_allowed(self.active_program):
+            self.select_program(None)
+        self._update_programs()
 
     def _list_operators_handler(self):
         if not self.current_operator or self.current_operator.get('role') != 'admin':
@@ -538,38 +562,49 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
 
     # ── Station configuration ────────────────────────────────────────────────
 
-    def _enter_setup(self, error, errors=None):
+    # Why the tester cannot run tests (``setup_reason``)
+    SETUP_MISSING_CONFIG = 'missing_config'
+    SETUP_INVALID_CONFIG = 'invalid_config'
+    SETUP_INIT_FAILED = 'init_failed'
+
+    def _enter_setup(self, reason, error, errors=None, detail=None):
         self.setup_required = True
+        self.setup_reason = reason
         self.setup_error = error
         self.setup_errors = errors or []
-        self.logger.warning(f"Station setup required: {error}")
+        self.setup_detail = detail
+        self.logger.error(f"Tester not ready: {error}")
         for e in self.setup_errors:
-            self.logger.warning(f"  {e['field']}: {e['message']}")
+            self.logger.error(f"  {e['field']}: {e['message']}")
+
+    def _clear_setup(self):
+        self.setup_required = False
+        self.setup_reason = None
+        self.setup_error = None
+        self.setup_errors = []
+        self.setup_detail = None
 
     def _load_station_config(self):
         """Load and validate station.json, then initialize hardware.
 
-        With the UI enabled, a missing/invalid file or a failing ``_init()`` puts the
-        tester in setup mode so an admin can fix the configuration from the browser.
-        Headless testers raise instead.
+        Never raises: a missing/invalid file or a failing ``_init()`` leaves the tester
+        running in setup mode, where runs are refused and an admin can fix the station
+        configuration from the browser.
         """
         path = self.config.station_config_file
         try:
             raw = load_station_file(path)
         except FileNotFoundError:
-            if not self.config.ui:
-                raise
-            return self._enter_setup(f"Station configuration file not found: {path}")
+            return self._enter_setup(self.SETUP_MISSING_CONFIG,
+                                     f"Station configuration file not found: {path}")
         except Exception as e:
-            if not self.config.ui:
-                raise
-            return self._enter_setup(f"Station configuration file could not be read: {e}")
+            return self._enter_setup(self.SETUP_INVALID_CONFIG,
+                                     f"Station configuration file could not be read: {e}")
         try:
             cfg = self.station_cls.model_validate(raw)
         except ValidationError as e:
-            if not self.config.ui:
-                raise
-            return self._enter_setup("Station configuration is invalid", validation_errors(e))
+            return self._enter_setup(self.SETUP_INVALID_CONFIG, "Station configuration is invalid",
+                                     validation_errors(e))
         self.station_config = cfg
         self.station_config_hash = station_file_hash(path)
         self._init_assets()
@@ -578,15 +613,37 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         try:
             self.assets = self._init(self.station_config)
         except Exception as e:
-            if not self.config.ui:
-                raise
             self.assets = None
-            self.logger.error("Hardware initialization failed", exc_info=True)
-            return self._enter_setup(f"Hardware initialization failed: {e}")
-        self.setup_required = False
-        self.setup_error = None
-        self.setup_errors = []
+            self.logger.error("Tester initialization failed", exc_info=True)
+            return self._enter_setup(
+                self.SETUP_INIT_FAILED,
+                f"Tester initialization failed: {type(e).__name__}: {e}",
+                detail=traceback.format_exc(),
+            )
+        self._clear_setup()
 
+    def _retry_init_handler(self):
+        """Re-run ``_init()`` with the current station configuration (e.g. after powering an instrument)."""
+        if not self._is_authenticated():
+            return
+        with self._run_state_lock:
+            if self.running or self.station_busy or self.setup_reason != self.SETUP_INIT_FAILED:
+                return
+            self.station_busy = True
+        try:
+            self.logger.info("Retrying tester initialization")
+            self._apply_station_config(self.station_config)
+        finally:
+            self.station_busy = False
+            self._update_tester()
+
+    def not_ready_message(self) -> str:
+        """Human-readable reason the tester cannot run tests, or '' when it is ready."""
+        if self.setup_required:
+            return self.setup_error or "Station setup required"
+        if self.station_busy:
+            return "Station configuration is being applied"
+        return ''
     def _admin_password_change_required(self) -> bool:
         if not self.setup_required or not self.config.require_login:
             return False
@@ -606,6 +663,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
             'schema': station_schema(self.station_cls),
             'values': station_form_values(self.station_cls, self._read_station_raw()),
             'setup_required': self.setup_required,
+            'reason': self.setup_reason,
             'error': self.setup_error,
             'errors': self.setup_errors,
             'require_admin_password': self._admin_password_change_required(),
@@ -635,6 +693,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
             self._save_station_config(data, values, result)
         finally:
             self.station_busy = False
+            self._update_tester()
 
     def _save_station_config(self, data, values, result):
         password_required = self._admin_password_change_required()
