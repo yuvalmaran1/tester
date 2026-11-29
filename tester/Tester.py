@@ -105,6 +105,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self.interface.update_operator_handler = self._update_operator_handler
         self.interface.delete_operator_handler = self._delete_operator_handler
         self.interface.update_operator_password_handler = self._update_operator_password_handler
+        self.interface.clear_database_handler = self._clear_database_handler
         self.interface.set_serial_handler = self._set_serial_handler
         self._generate_state()
         self.select_dut(next(iter(self.duts)).name)
@@ -489,6 +490,30 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         if self.current_operator.get('role') != 'admin' and self.current_operator.get('id') != op_id:
             return
         self.db.update_operator_password(op_id, hash_password(password))
+
+    CLEAR_DATABASE_CONFIRMATION = 'DELETE'
+
+    def _clear_database_handler(self, data):
+        """Delete all test runs and results. Operator accounts are preserved."""
+        def result(success, error=None):
+            payload = {'success': success}
+            if error:
+                payload['error'] = error
+            self.interface.emit_event(TesterRequest.ClearDatabaseResult.value, payload)
+
+        if not self.current_operator or self.current_operator.get('role') != 'admin':
+            return result(False, 'Admin access required')
+        if (data or {}).get('confirm') != self.CLEAR_DATABASE_CONFIRMATION:
+            return result(False, f"Confirmation text must be '{self.CLEAR_DATABASE_CONFIRMATION}'")
+        if self.running:
+            return result(False, 'Cannot clear the database while a run is in progress')
+        try:
+            self.db.clear_runs()
+        except Exception as e:
+            self.logger.error(f"Failed to clear database: {e}")
+            return result(False, str(e))
+        self.logger.warning(f"Database cleared by operator '{self.current_operator['username']}'")
+        result(True)
 
     @abstractmethod
     def _init(self, station_config: StationConfig) -> dict:

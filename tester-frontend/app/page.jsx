@@ -23,7 +23,6 @@ import _ from 'lodash';
 import Image from 'next/image';
 import * as React from 'react';
 import LogModal from './components/LogModal';
-import LoginDialog from './components/LoginDialog';
 import TestDialog from './components/TestDialog';
 import TestResultRow from './components/TestResultRow';
 import { useConnection } from './contexts/ConnectionContext';
@@ -51,14 +50,13 @@ export default function Home() {
     const [showLog, setShowLog] = React.useState(false);
     const [log, setLog] = React.useState([]);
     const [showAttr, setShowAttr] = React.useState(true);
-    const [operator, setOperator] = React.useState(undefined); // undefined = not yet received
     const [serialNumber, setSerialNumber] = React.useState('');
 
     React.useEffect(() => calcProgress(tester), [tester]);
     React.useEffect(() => { socket.emit('get_state'); }, []);
 
     React.useEffect(() => {
-        const handleTester = (data) => { setTester(data); setOperator(data?.operator ?? null); setSerialNumber(data?.serial_number ?? ''); };
+        const handleTester = (data) => { setTester(data); setSerialNumber(data?.serial_number ?? ''); };
         const handleActiveDut = (data) => setActiveDut(data);
         const handleActiveProgram = (data) => {
             setActiveProgram(data);
@@ -79,7 +77,6 @@ export default function Home() {
         const handleState = (data) => {
             const t = _.get(data, 'tester', {});
             setTester(t);
-            setOperator(t?.operator ?? null);
             setSerialNumber(_.get(data, 'tester.serial_number', ''));
             setDuts(_.get(data, 'duts', []));
             setPrograms(_.get(data, 'programs', []));
@@ -156,8 +153,6 @@ export default function Home() {
 
     return (
         <SocketContext.Provider value={socket}>
-            <LoginDialog show={operator === null} />
-
             {/* Offline overlay */}
             <Backdrop
                 open={!isOnline}

@@ -749,3 +749,62 @@ def test_sn_generator_serial_stored_in_db(make_tester):
     _run_and_wait(t)
     run = t.db.get_run(t.db.get_latest_run_id())
     assert run.serial_number == 'SN-0001'
+
+
+# ?? Clear database ????????????????????????????????????????????????????????????
+
+def _capture_events(t):
+    events = []
+    t.interface.emit_event = lambda name, data=None, *a, **kw: events.append((name, data))
+    return events
+
+
+def test_clear_database_handler_deletes_runs(make_tester):
+    t = make_tester()
+    _run_and_wait(t)
+    events = _capture_events(t)
+
+    t._clear_database_handler({"confirm": "DELETE"})
+
+    assert json.loads(t.db.get_runs()) == []
+    assert t.db.get_operator_by_username("admin") is not None
+    assert events[-1] == ("clear_database_result", {"success": True})
+
+
+@pytest.mark.parametrize("data", [None, {}, {"confirm": "delete"}])
+def test_clear_database_handler_requires_confirmation(make_tester, data):
+    t = make_tester()
+    _run_and_wait(t)
+    events = _capture_events(t)
+
+    t._clear_database_handler(data)
+
+    assert len(json.loads(t.db.get_runs())) == 1
+    assert events[-1][1]["success"] is False
+
+
+def test_clear_database_handler_requires_admin(make_tester):
+    t = make_tester(require_login=True)
+    t.db.add_operator("operator", "Operator", hash_password("password"), "operator")
+    t._login_handler({"username": "operator", "password": "password"})
+    _run_and_wait(t)
+    events = _capture_events(t)
+
+    t._clear_database_handler({"confirm": "DELETE"})
+
+    assert len(json.loads(t.db.get_runs())) == 1
+    assert events[-1] == ("clear_database_result", {"success": False, "error": "Admin access required"})
+
+
+def test_clear_database_handler_blocked_while_running(make_tester):
+    t = make_tester()
+    _run_and_wait(t)
+    events = _capture_events(t)
+    t.running = True
+    try:
+        t._clear_database_handler({"confirm": "DELETE"})
+    finally:
+        t.running = False
+
+    assert len(json.loads(t.db.get_runs())) == 1
+    assert events[-1][1]["success"] is False

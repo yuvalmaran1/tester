@@ -299,6 +299,17 @@ class SQLiteDatabase(DatabaseInterface):
             cursor.execute(f'DELETE FROM {self.OPERATORS_TABLE} WHERE operator_id=?', (operator_id,))
             con.commit()
 
+    def clear_runs(self) -> None:
+        with self._connect() as con:
+            cursor = con.cursor()
+            cursor.execute(f'DELETE FROM {self.RESULT_TABLE}')
+            cursor.execute(f'DELETE FROM {self.RUNS_TABLE}')
+            cursor.execute(
+                "DELETE FROM sqlite_sequence WHERE name IN (?, ?)",
+                (self.RESULT_TABLE, self.RUNS_TABLE),
+            )
+            con.commit()
+
     def close(self) -> None:
         """Close database connection (no-op for SQLite as we use context managers)."""
         pass

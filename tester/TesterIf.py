@@ -57,6 +57,8 @@ class TesterRequest(Enum):
     DeleteOperator = "delete_operator"
     UpdateOperatorPassword = "update_operator_password"
     OperatorList = "operator_list"
+    ClearDatabase = "clear_database"
+    ClearDatabaseResult = "clear_database_result"
     SetSerial = "set_serial"
     SerialNumber = "serial_number"
 
@@ -96,6 +98,7 @@ class TesterIf:
         self.update_operator_handler = None
         self.delete_operator_handler = None
         self.update_operator_password_handler = None
+        self.clear_database_handler = None
         self.set_serial_handler = None
         self.register_request('connect', self._connect_handler)
         self.register_request('disconnect', self._disconnect_handler)
@@ -115,6 +118,7 @@ class TesterIf:
         self.register_request(TesterRequest.UpdateOperator.value, self._update_operator_handler)
         self.register_request(TesterRequest.DeleteOperator.value, self._delete_operator_handler)
         self.register_request(TesterRequest.UpdateOperatorPassword.value, self._update_operator_password_handler)
+        self.register_request(TesterRequest.ClearDatabase.value, self._clear_database_handler)
         self.register_request(TesterRequest.SetSerial.value, self._set_serial_handler)
         self._add_endpoints()
         log_handler = SocketLogHandler(self)
@@ -382,6 +386,10 @@ class TesterIf:
     def _update_operator_password_handler(self, data):
         if self.update_operator_password_handler:
             self.update_operator_password_handler(data)
+
+    def _clear_database_handler(self, data=None):
+        if self.clear_database_handler:
+            self.clear_database_handler(data)
 
     def _set_serial_handler(self, data):
         if self.set_serial_handler:

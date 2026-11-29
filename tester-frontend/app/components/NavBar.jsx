@@ -5,10 +5,11 @@ import { IconButton, Tooltip } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import Image from 'next/image';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { useConnection } from '../contexts/ConnectionContext';
 import { socket } from '../socket';
+import LoginDialog from './LoginDialog';
 import { useColorMode } from './Providers';
 
 const NAV = [
@@ -48,9 +49,10 @@ export default function Sidebar() {
     const theme = useTheme();
     const { mode, toggleColorMode } = useColorMode();
     const pathname = usePathname();
+    const router = useRouter();
     const { connected, connecting } = useConnection();
     const [testerName, setTesterName] = useState('');
-    const [operator, setOperator] = useState(null);
+    const [operator, setOperator] = useState(undefined); // undefined = not yet received
     const [companyName, setCompanyName] = useState('');
     const [hasCompanyLogo, setHasCompanyLogo] = useState(false);
 
@@ -78,7 +80,10 @@ export default function Sidebar() {
         };
     }, []);
 
-    const handleLogout = () => socket.emit('logout');
+    const handleLogout = () => {
+        socket.emit('logout');
+        if (pathname?.startsWith('/admin')) router.push('/');
+    };
 
     return (
         <aside
@@ -89,6 +94,8 @@ export default function Sidebar() {
                 borderRight: `1px solid ${theme.palette.divider}`,
             }}
         >
+            <LoginDialog show={operator === null} />
+
             {/* Brand */}
             <div style={{ borderBottom: `1px solid ${theme.palette.divider}`, padding: '1rem 1.25rem' }}>
                 <div className="flex items-center gap-3">
@@ -160,31 +167,33 @@ export default function Sidebar() {
                     <div style={{ color: theme.palette.text.secondary, fontSize: '0.65rem', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 4 }}>
                         Operator
                     </div>
-                    <div className="flex items-center justify-between">
-                        <div>
-                            <div style={{ color: theme.palette.text.primary, fontSize: '0.8rem', fontWeight: 600 }}>
-                                {operator.display_name || operator.username}
-                            </div>
-                            {operator.role === 'admin' && (
-                                <Link href="/admin" style={{ color: theme.palette.primary.main, fontSize: '0.65rem', fontWeight: 600 }}>
-                                    Admin Panel
-                                </Link>
-                            )}
+                    <div style={{ minWidth: 0 }}>
+                        <div style={{ color: theme.palette.text.primary, fontSize: '0.8rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {operator.display_name || operator.username}
                         </div>
-                        <button
-                            onClick={handleLogout}
-                            title="Logout"
-                            style={{
-                                background: 'none', border: 'none', cursor: 'pointer',
-                                color: theme.palette.text.secondary, padding: 4, borderRadius: 4,
-                            }}
-                        >
-                            <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                                    d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-                            </svg>
-                        </button>
+                        {operator.role === 'admin' && (
+                            <Link href="/admin" style={{ color: theme.palette.primary.main, fontSize: '0.65rem', fontWeight: 600 }}>
+                                Admin Panel
+                            </Link>
+                        )}
                     </div>
+                    <button
+                        onClick={handleLogout}
+                        title="Log out"
+                        aria-label="Log out"
+                        className="flex items-center justify-center gap-2 w-full mt-2 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors"
+                        style={{
+                            background: 'transparent', cursor: 'pointer',
+                            color: theme.palette.text.secondary,
+                            border: `1px solid ${theme.palette.divider}`,
+                        }}
+                    >
+                        <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                                d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+                        </svg>
+                        Log out
+                    </button>
                 </div>
             )}
 

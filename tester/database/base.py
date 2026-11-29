@@ -152,6 +152,11 @@ class DatabaseInterface(ABC):
         pass
 
     @abstractmethod
+    def clear_runs(self) -> None:
+        """Permanently delete all test runs and their results. Operators are kept."""
+        pass
+
+    @abstractmethod
     def close(self) -> None:
         """Close database connection."""
         pass
