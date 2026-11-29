@@ -85,7 +85,7 @@ export default function Home() {
             setShowAttr(Object.keys(_.get(data, 'program.attr_schema.properties', {})).length > 0);
             setTestCases(_.get(data, 'program.test_cases', []));
             setLog(_.get(data, 'log', []));
-            setRun(_.get(data, 'run', {}));
+            setRun(_.get(data, 'run', []));
         };
 
         socket.on('state', handleState);

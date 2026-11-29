@@ -1,4 +1,4 @@
-from flask import Flask, Response, request, send_file, \
+from flask import Flask, Response, has_request_context, request, send_file, \
                   send_from_directory, render_template, stream_with_context
 from flask_socketio import SocketIO
 from enum import Enum
@@ -59,6 +59,10 @@ class TesterRequest(Enum):
     OperatorList = "operator_list"
     ClearDatabase = "clear_database"
     ClearDatabaseResult = "clear_database_result"
+    GetStationConfig = "get_station_config"
+    StationConfig = "station_config"
+    SaveStationConfig = "save_station_config"
+    SaveStationConfigResult = "save_station_config_result"
     SetSerial = "set_serial"
     SerialNumber = "serial_number"
 
@@ -99,6 +103,8 @@ class TesterIf:
         self.delete_operator_handler = None
         self.update_operator_password_handler = None
         self.clear_database_handler = None
+        self.get_station_config_handler = None
+        self.save_station_config_handler = None
         self.set_serial_handler = None
         self.register_request('connect', self._connect_handler)
         self.register_request('disconnect', self._disconnect_handler)
@@ -119,6 +125,8 @@ class TesterIf:
         self.register_request(TesterRequest.DeleteOperator.value, self._delete_operator_handler)
         self.register_request(TesterRequest.UpdateOperatorPassword.value, self._update_operator_password_handler)
         self.register_request(TesterRequest.ClearDatabase.value, self._clear_database_handler)
+        self.register_request(TesterRequest.GetStationConfig.value, self._get_station_config_handler)
+        self.register_request(TesterRequest.SaveStationConfig.value, self._save_station_config_handler)
         self.register_request(TesterRequest.SetSerial.value, self._set_serial_handler)
         self._add_endpoints()
         log_handler = SocketLogHandler(self)
@@ -169,6 +177,14 @@ class TesterIf:
 
     def emit_event(self, evt: str, payload: dict = None):
         self.sio.emit(evt, payload)
+
+    def reply_event(self, evt: str, payload: dict = None):
+        """Emit only to the client whose Socket.IO event is being handled (broadcast outside a request)."""
+        sid = getattr(request, 'sid', None) if has_request_context() else None
+        if sid:
+            self.sio.emit(evt, payload, to=sid)
+        else:
+            self.sio.emit(evt, payload)
 
     def index_handler(self):
         return render_template("index.html")
@@ -390,6 +406,14 @@ class TesterIf:
     def _clear_database_handler(self, data=None):
         if self.clear_database_handler:
             self.clear_database_handler(data)
+
+    def _get_station_config_handler(self, data=None):
+        if self.get_station_config_handler:
+            self.get_station_config_handler()
+
+    def _save_station_config_handler(self, data=None):
+        if self.save_station_config_handler:
+            self.save_station_config_handler(data)
 
     def _set_serial_handler(self, data):
         if self.set_serial_handler:

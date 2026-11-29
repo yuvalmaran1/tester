@@ -28,6 +28,7 @@ class TestRun:
         self.operator = ''            # Username of the operator who started the run
         self.serial_number = ''       # unit serial number entered before the run
         self.config_hash = ''         # SHA-256 of duts.json at run time
+        self.station_config_hash = '' # SHA-256 of station.json at run time
 
     def start(self):
         self.start_date = datetime.now(tz=None)
@@ -111,5 +112,6 @@ class TestRun:
         run.operator = d.get('operator', '')
         run.serial_number = d.get('serial_number', '')
         run.config_hash = d.get('config_hash', '')
+        run.station_config_hash = d.get('station_config_hash', '') or ''
 
         return run

@@ -314,6 +314,7 @@ class TestReport:
         serial_number = getattr(self.run, "serial_number", "") or "-"
         operator = getattr(self.run, "operator", "") or "-"
         config_hash = getattr(self.run, "config_hash", "") or "-"
+        station_hash = getattr(self.run, "station_config_hash", "") or "-"
         started = self.run.start_date.strftime("%H:%M:%S  %d/%m/%Y") if self.run.start_date else "-"
         dut_image_path = self.run.dut_image if os.path.isfile(self.run.dut_image) else self.DUT_IMAGE_PATH
         dut_image = self._pdf_image(dut_image_path, max_width=36 * mm, max_height=34 * mm)
@@ -329,6 +330,7 @@ class TestReport:
             ("Start Time", started),
             ("Operator", operator),
             ("Config Hash", config_hash),
+            ("Station Hash", station_hash),
         ])
         details = Table([[dut_panel, "", program_panel]], colWidths=[121 * mm, 4 * mm, 121 * mm],
                         style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
@@ -1053,6 +1055,8 @@ html[data-theme="dark"] .theme-toggle .icon-moon{display:none}
         serial_number = getattr(self.run, 'serial_number', '') or '—'
         config_hash = getattr(self.run, 'config_hash', '') or '—'
         config_hash_display = (config_hash[:16] + '…') if len(config_hash) > 16 else config_hash
+        station_hash = getattr(self.run, 'station_config_hash', '') or '—'
+        station_hash_display = (station_hash[:16] + '…') if len(station_hash) > 16 else station_hash
 
         # ---- Stats cards ----
         stat_items = [
@@ -1162,6 +1166,8 @@ html[data-theme="dark"] .theme-toggle .icon-moon{display:none}
             f'<span class="info-value">{operator_str}</span></div>'
             f'<div class="info-item"><span class="info-label">Config Hash</span>'
             f'<span class="info-value text-mono" style="font-size:0.75rem">{config_hash_display}</span></div>'
+            f'<div class="info-item"><span class="info-label">Station Hash</span>'
+            f'<span class="info-value text-mono" style="font-size:0.75rem">{station_hash_display}</span></div>'
             f'</div>'
 
             f'</div>\n'  # end .two-col

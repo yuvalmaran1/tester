@@ -18,6 +18,8 @@ Run from the example_tester directory:
 """
 from dataclasses import dataclass
 
+from pydantic import Field
+
 from tester import Tester
 from tester.TesterConfig import TesterConfig
 from tester.StationConfig import StationConfig
@@ -38,12 +40,17 @@ class SensorBoardStationConfig(StationConfig):
     """Per-station hardware addresses and calibration constants.
 
     In a multi-station factory each station has a different station.json;
-    the Python code never changes between stations.
+    the Python code never changes between stations. Field titles and
+    descriptions are shown in the Station Settings form of the web UI.
     """
-    psu_address: str    = "192.168.1.10"   # SCPI-over-LAN address of the PSU
-    dmm_address: str    = "192.168.1.11"   # SCPI-over-LAN address of the DMM
-    dut_port: str       = "COM3"           # Serial port of the DUT test jig
-    reference_temp: float = 25.0           # Ambient reference temperature (°C)
+    psu_address: str = Field("192.168.1.10", title="PSU address",
+                             description="SCPI-over-LAN address of the power supply")
+    dmm_address: str = Field("192.168.1.11", title="DMM address",
+                             description="SCPI-over-LAN address of the multimeter")
+    dut_port: str = Field("COM3", title="DUT port", description="Serial port of the DUT test jig",
+                          pattern=r"^COM\d+$")
+    reference_temp: float = Field(25.0, title="Reference temperature (°C)",
+                                  description="Ambient temperature of the reference sensor", ge=-40, le=85)
 
 
 # ── Assets dataclass ───────────────────────────────────────────────────────────
