@@ -48,6 +48,7 @@ tests/
     ├── test_test_case.py            # TestCase.execute / skip / exception handling
     ├── test_test_suite.py           # TestSuite.from_dict & attr inheritance
     ├── test_database.py             # SQLiteDatabase CRUD, role filter, migration
+    ├── test_station_config.py       # setup mode, station settings save/backup/re-init, station hash
     └── test_tester.py               # full Tester run lifecycle
 ```
 

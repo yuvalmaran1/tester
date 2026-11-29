@@ -150,13 +150,20 @@ class RunExecutorMixin:
         if not self.active_dut or not self.active_program:
             raise ValueError("no program selected")
 
-        if self.running:
-            raise RuntimeError("Test already running")
+        with self._run_state_lock:
+            if self.running:
+                raise RuntimeError("Test already running")
 
-        if self.active_program.sn_generator is None and not self.serial_number:
-            raise ValueError("serial number is required")
+            if self.setup_required:
+                raise RuntimeError("station setup required")
 
-        self.running = True
+            if self.station_busy:
+                raise RuntimeError("station configuration is being applied")
+
+            if self.active_program.sn_generator is None and not self.serial_number:
+                raise ValueError("serial number is required")
+
+            self.running = True
         self.abort_run = False
         self.failure_stop = None
 
@@ -236,6 +243,7 @@ class RunExecutorMixin:
 
         self.test_run.serial_number = self.serial_number
         self.test_run.config_hash = self.config_hash
+        self.test_run.station_config_hash = self.station_config_hash
         self.test_run.start()
         run_id = self.db.append_run(self.test_run)
         self.test_run.run_id = run_id
@@ -246,6 +254,7 @@ class RunExecutorMixin:
         if self.serial_number:
             self.logger.info(f"Serial number: {self.serial_number}")
         self.logger.info(f"Config hash: {self.config_hash[:12]}…")
+        self.logger.info(f"Station config hash: {self.station_config_hash[:12]}…")
 
         self._update_status(f"Executing {self.active_dut.name} Setup")
         if self.dut_setup:

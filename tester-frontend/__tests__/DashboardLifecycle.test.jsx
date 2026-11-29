@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import Home from '../app/page';
 import { socket } from '../app/socket';
 
@@ -31,4 +31,10 @@ test('dashboard unmount does not treat the socket as an effect cleanup', () => {
 
     expect(socket.emit).toHaveBeenCalledWith('get_state');
     expect(() => unmount()).not.toThrow();
+});
+test('dashboard tolerates a partial state event without run data', () => {
+    render(<Home />);
+    const handleState = socket.on.mock.calls.filter(([event]) => event === 'state').at(-1)[1];
+
+    expect(() => act(() => handleState({ tester: {}, duts: ['DUT'] }))).not.toThrow();
 });

@@ -64,6 +64,8 @@ class StateManagerMixin:
             "operator": self.current_operator,
             "serial_number": self.serial_number,
             "ui_theme": self.station_config.ui_theme,
+            "setup_required": self.setup_required,
+            "setup_error": self.setup_error,
             "company_name": self.config.company_name,
             "company_logo": self._get_company_logo_handler() is not None,
         }

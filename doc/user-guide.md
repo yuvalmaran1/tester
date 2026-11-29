@@ -152,6 +152,46 @@ def _init(self, station_config: MyStationConfig) -> MyAssets:
     return MyAssets(instrument=MyInstrument(port), ...)
 ```
 
+### Editing the configuration from the UI
+
+Admins edit `station.json` from **Admin Panel → Station Settings**. The form is generated from the `StationConfig` subclass's JSON Schema, so describe each field with `pydantic.Field` — the title becomes the label, the description becomes help text, and constraints (`ge`/`le`, `pattern`, `Literal` choices, …) are validated both in the browser and on the server:
+
+```python
+from pydantic import Field, SecretStr
+
+class MyStationConfig(StationConfig):
+    serial_port: str = Field("COM1", title="Serial port", pattern=r"^COM\d+$")
+    calibration_offset: float = Field(0.0, title="Calibration offset (V)", ge=-1, le=1)
+    instrument_password: SecretStr = SecretStr("")   # shown as a password field, never sent to the browser
+```
+
+On **Save and apply**, the framework:
+
+1. validates the values with the Pydantic model (nothing is written if validation fails);
+2. keeps a timestamped backup of the previous file next to it (`station.json.<timestamp>.bak`);
+3. writes the new file atomically — keys unknown to the model are preserved, and a blank secret field keeps its stored value;
+4. calls the optional `_close(assets)` hook, then `_init()` with the new configuration, and rebuilds the DUTs so test cases receive the new assets;
+5. logs the change with the admin's username.
+
+Saving is blocked while a run is in progress. The file is rewritten as plain JSON, so comments in a hand-written `station.json` are not kept — use field descriptions instead.
+
+Implement `_close()` if `_init()` opens connections that must be released before they are reopened:
+
+```python
+def _close(self, assets: MyAssets) -> None:
+    assets.instrument.close()
+```
+
+### Setup mode (first run)
+
+With the UI enabled, the tester does not exit when `station.json` is missing or invalid, or when `_init()` raises (e.g. an instrument is unreachable). It starts in **setup mode** instead: the web UI shows a full-screen **Station setup** form to any logged-in admin (with the reason and per-field errors), and runs are refused until a valid configuration is saved and hardware initializes. If the default `admin`/`admin` account is still in use, the setup form also requires choosing a new admin password.
+
+Headless testers (`ui=False`) keep the previous behaviour and raise the error.
+
+### Traceability
+
+The SHA-256 of `station.json` is stored with every run (`runs.station_config_hash`) and shown as **Station Hash** in the HTML and PDF reports, alongside the `duts.json` **Config Hash**.
+
 ---
 
 ## 4. Writing Test Cases

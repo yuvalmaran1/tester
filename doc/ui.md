@@ -44,6 +44,14 @@ When `require_login=True` (the default), a login dialog is shown on every page u
 
 Visible to operators with the `admin` role via the **Admin Panel** link in the sidebar. Admins can add, edit, deactivate and delete operators and reset passwords.
 
+### Station settings
+
+A form for this station's `station.json`, generated from the tester's `StationConfig` model. **Save and apply** validates the values, backs up the previous file, writes the new one and re-initializes the hardware. See [Station Configuration](user-guide.md#3-station-configuration).
+
+### Station setup screen
+
+If `station.json` is missing or invalid, or hardware initialization fails, every page shows a full-screen **Station setup** form instead (admins only; other operators are asked to get an admin). On a fresh install it also requires replacing the default `admin` password. Runs are refused until setup is completed.
+
 ### Clear database
 
 The **Danger Zone** section at the bottom of the admin panel has a **Clear Database** button. It permanently deletes all test runs and their results (including report and traceability data); operator accounts are kept. A warning dialog requires typing `DELETE` before the action is enabled. The backend also rejects the request unless it comes from a logged-in admin, includes the `DELETE` confirmation, and no run is in progress. The action is written to the log with the admin's username.

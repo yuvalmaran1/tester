@@ -84,6 +84,7 @@ TestResult (ABC)  — wraps value + tolerance; implements _evaluate()
 TestRun           — in-progress run state; written to DB on completion
                     - `serial_number` — unit serial number entered by the operator before the run (stored in DB, shown in report and run list)
                     - `config_hash` — SHA-256 of `duts.json` at run time (stored in DB, shown in report; use to verify which test limits were active)
+                    - `station_config_hash` — SHA-256 of `station.json` at run time (stored in DB, shown in report)
 ```
 
 **TestCase types** (in `tester/TestResults/`): each pairs a `TestCase` subclass with a `TestResult` subclass:
@@ -144,6 +145,13 @@ Two fields are automatically recorded with every test run for ISO 9001 complianc
 
 - **Serial number** (`runs.serial_number`): the unit-under-test serial number. Set via the "Unit Serial Number" input in the dashboard UI, or programmatically via `tester.serial_number = 'SN-xxx'` before calling `run()`. Shown in the HTML report and the runs list. Hidden in the UI when a generator is active.
 - **Config hash** (`runs.config_hash`): SHA-256 of `duts.json` at the moment the run starts. Computed automatically; shown (truncated) in the HTML report. Use it to verify that two runs used identical test limits and sequences.
+- **Station config hash** (`runs.station_config_hash`): SHA-256 of `station.json` at run time; shown as "Station Hash" in reports. Changes whenever an admin saves Station Settings.
+
+## Station Configuration UI
+
+- `StationConfig` subclasses drive the Admin → Station Settings form via `model_json_schema()`; use `pydantic.Field(title=..., description=...)` and `SecretStr` for secrets. File helpers live in `tester/StationConfig.py`.
+- With `ui=True`, a missing/invalid `station.json` or a failing `_init()` puts the tester in setup mode (`tester.setup_required`) instead of raising; runs are refused until an admin saves a valid config. Headless (`ui=False`) still raises.
+- Saving backs up the old file, writes atomically, calls `_close(assets)` then `_init()`, and rebuilds DUTs (`_rebuild_duts()`, shared with the Reload handler).
 
 ### Serial Number Generator
 

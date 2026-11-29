@@ -4,7 +4,7 @@ import copy
 import pyjson5 as json
 import os
 import ctypes
-from threading import RLock, Thread
+from threading import Lock, RLock, Thread
 from datetime import datetime, timedelta
 from abc import ABC, abstractmethod, ABCMeta
 from .TestDB import TestDB
@@ -13,7 +13,12 @@ from .TestResult import TestResult
 from .TestReport import TestReport
 from .TesterIf import TesterIf, TesterRequest
 from .TesterConfig import TesterConfig
-from .StationConfig import StationConfig
+from .StationConfig import (
+    StationConfig, load_station_file, merge_station_values, serialize_station_config,
+    station_file_hash, station_form_values, station_schema, validation_errors,
+    write_station_file,
+)
+from pydantic import ValidationError
 from .TestCase import TestCase
 from .TestLogger import TestLogger
 from .TestUtil import AbortRunException, TestDialog, TestAttachment
@@ -39,11 +44,17 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self.logger = TestLogger(name=self.name, dirname=config.log_dir)
         self.logger.info(f'Starting Tester {self.name}')
 
-        raw_station = json.load(open(config.station_config_file, 'r'))
-        station_cls = config.station_config_class or StationConfig
-        self.station_config: StationConfig = station_cls.model_validate(raw_station)
+        self.station_cls = config.station_config_class or StationConfig
+        self.station_config: StationConfig = self.station_cls.model_construct()
+        self.station_config_hash = ''
+        self.setup_required = False
+        self.station_busy = False
+        self._run_state_lock = Lock()
+        self.setup_error = None
+        self.setup_errors = []
+        self.assets = None
+        self._load_station_config()
 
-        self.assets = self._init(self.station_config)
         self.duts = self.populate_duts(json.load(open(config.duts_file,'r')))
         with open(config.duts_file, 'rb') as _f:
             self.config_hash = hashlib.sha256(_f.read()).hexdigest()
@@ -106,6 +117,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self.interface.delete_operator_handler = self._delete_operator_handler
         self.interface.update_operator_password_handler = self._update_operator_password_handler
         self.interface.clear_database_handler = self._clear_database_handler
+        self.interface.get_station_config_handler = self._get_station_config_handler
+        self.interface.save_station_config_handler = self._save_station_config_handler
         self.interface.set_serial_handler = self._set_serial_handler
         self._generate_state()
         self.select_dut(next(iter(self.duts)).name)
@@ -192,7 +205,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
             self.select_program(data.get('program'))
 
     def _start_run_handler(self):
-        if not self._is_authenticated():
+        if not self._is_authenticated() or self.setup_required or self.station_busy:
             return
         self.run()
 
@@ -258,6 +271,11 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         with self._reload_lock:
             if self.running or not self._is_admin():
                 return
+            self._rebuild_duts()
+
+    def _rebuild_duts(self):
+        """Re-read duts.json and rebuild all DUTs with the current assets, keeping the selection."""
+        with self._reload_lock:
             dut_name = self.active_dut.name if self.active_dut else None
             program_name = self.active_program.name if self.active_program else None
             with open(self.config.duts_file, 'r') as config_file:
@@ -355,6 +373,9 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
 
             if self.running:
                 return {"code": 500, "data": "Tester Already Running"}
+
+            if self.setup_required or self.station_busy:
+                return {"code": 503, "data": "Station setup required"}
 
             try:
                 self.select_dut(dut)
@@ -514,6 +535,164 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
             return result(False, str(e))
         self.logger.warning(f"Database cleared by operator '{self.current_operator['username']}'")
         result(True)
+
+    # ── Station configuration ────────────────────────────────────────────────
+
+    def _enter_setup(self, error, errors=None):
+        self.setup_required = True
+        self.setup_error = error
+        self.setup_errors = errors or []
+        self.logger.warning(f"Station setup required: {error}")
+        for e in self.setup_errors:
+            self.logger.warning(f"  {e['field']}: {e['message']}")
+
+    def _load_station_config(self):
+        """Load and validate station.json, then initialize hardware.
+
+        With the UI enabled, a missing/invalid file or a failing ``_init()`` puts the
+        tester in setup mode so an admin can fix the configuration from the browser.
+        Headless testers raise instead.
+        """
+        path = self.config.station_config_file
+        try:
+            raw = load_station_file(path)
+        except FileNotFoundError:
+            if not self.config.ui:
+                raise
+            return self._enter_setup(f"Station configuration file not found: {path}")
+        except Exception as e:
+            if not self.config.ui:
+                raise
+            return self._enter_setup(f"Station configuration file could not be read: {e}")
+        try:
+            cfg = self.station_cls.model_validate(raw)
+        except ValidationError as e:
+            if not self.config.ui:
+                raise
+            return self._enter_setup("Station configuration is invalid", validation_errors(e))
+        self.station_config = cfg
+        self.station_config_hash = station_file_hash(path)
+        self._init_assets()
+
+    def _init_assets(self):
+        try:
+            self.assets = self._init(self.station_config)
+        except Exception as e:
+            if not self.config.ui:
+                raise
+            self.assets = None
+            self.logger.error("Hardware initialization failed", exc_info=True)
+            return self._enter_setup(f"Hardware initialization failed: {e}")
+        self.setup_required = False
+        self.setup_error = None
+        self.setup_errors = []
+
+    def _admin_password_change_required(self) -> bool:
+        if not self.setup_required or not self.config.require_login:
+            return False
+        admin = self.db.get_operator_by_username('admin')
+        return bool(admin) and verify_password('admin', admin.get('password_hash', ''))
+
+    def _read_station_raw(self) -> dict:
+        try:
+            return load_station_file(self.config.station_config_file)
+        except Exception:
+            return {}
+
+    def _get_station_config_handler(self):
+        if not self._is_admin():
+            return
+        self.interface.reply_event(TesterRequest.StationConfig.value, {
+            'schema': station_schema(self.station_cls),
+            'values': station_form_values(self.station_cls, self._read_station_raw()),
+            'setup_required': self.setup_required,
+            'error': self.setup_error,
+            'errors': self.setup_errors,
+            'require_admin_password': self._admin_password_change_required(),
+            'file': str(pathlib.Path(self.config.station_config_file).resolve()),
+        })
+
+    def _save_station_config_handler(self, data):
+        def result(success, error=None, errors=None, saved=False):
+            self.interface.reply_event(TesterRequest.SaveStationConfigResult.value, {
+                'success': success, 'saved': saved, 'error': error, 'errors': errors or [],
+            })
+
+        if not self._is_admin():
+            return result(False, 'Admin access required')
+        values = (data or {}).get('values')
+        if not isinstance(values, dict):
+            return result(False, 'No configuration values received')
+
+        with self._run_state_lock:
+            if self.running:
+                return result(False, 'Cannot change the station configuration while a run is in progress')
+            if self.station_busy:
+                return result(False, 'The station configuration is already being applied')
+            # Blocks run() until the new configuration is fully applied
+            self.station_busy = True
+        try:
+            self._save_station_config(data, values, result)
+        finally:
+            self.station_busy = False
+
+    def _save_station_config(self, data, values, result):
+        password_required = self._admin_password_change_required()
+        new_password = (data or {}).get('admin_password') or ''
+        if password_required and (len(new_password) < 4 or new_password == 'admin'):
+            return result(False, 'Choose a new admin password (at least 4 characters, not "admin")',
+                          [{'field': 'admin_password', 'message': 'A new admin password is required'}])
+
+        merged = merge_station_values(self.station_cls, self._read_station_raw(), values)
+        try:
+            cfg = self.station_cls.model_validate(merged)
+        except ValidationError as e:
+            return result(False, 'Invalid station configuration', validation_errors(e))
+
+        try:
+            backup = write_station_file(self.config.station_config_file,
+                                        serialize_station_config(cfg, merged))
+        except Exception as e:
+            self.logger.error(f"Failed to write station configuration: {e}")
+            return result(False, f'Failed to write station configuration: {e}')
+
+        if password_required:
+            admin = self.db.get_operator_by_username('admin')
+            self.db.update_operator_password(admin['id'], hash_password(new_password))
+
+        user = self.current_operator['username'] if self.current_operator else 'unknown'
+        self.logger.warning(
+            f"Station configuration updated by '{user}'" + (f" (backup: {backup})" if backup else ''))
+
+        self._apply_station_config(cfg)
+        if self.setup_required:
+            return result(False, f'Configuration saved, but {self.setup_error}', saved=True)
+        result(True, saved=True)
+
+    def _apply_station_config(self, cfg: StationConfig):
+        """Re-initialize hardware with a new station configuration and rebuild the DUTs."""
+        with self._reload_lock:
+            if self.assets is not None:
+                try:
+                    self._close(self.assets)
+                except Exception as e:
+                    self.logger.error(f"Failed to close assets: {e}")
+            self.assets = None
+            self.station_config = cfg
+            self.station_config_hash = station_file_hash(self.config.station_config_file)
+            self._init_assets()
+            if not self.setup_required:
+                self._rebuild_duts()
+            else:
+                self._generate_state()
+                self.interface.emit_event(TesterRequest.State.value, self.state)
+
+    def _close(self, assets) -> None:
+        """Optional hook: release hardware opened by ``_init()``.
+
+        Called before hardware is re-initialized after the station configuration changes.
+        """
+        pass
 
     @abstractmethod
     def _init(self, station_config: StationConfig) -> dict:
