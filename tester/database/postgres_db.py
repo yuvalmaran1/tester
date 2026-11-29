@@ -383,6 +383,15 @@ class PostgreSQLDatabase(DatabaseInterface):
         finally:
             self._return_connection(conn)
 
+    def clear_runs(self) -> None:
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(f'TRUNCATE {self.RESULT_TABLE}, {self.RUNS_TABLE} RESTART IDENTITY')
+                conn.commit()
+        finally:
+            self._return_connection(conn)
+
     def close(self) -> None:
         """Close database connection pool."""
         if self.pool:

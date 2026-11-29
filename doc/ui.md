@@ -36,6 +36,20 @@ For production stations, terminating TLS at a managed reverse proxy such as ngin
 
 ---
 
+## Login and logout
+
+When `require_login=True` (the default), a login dialog is shown on every page until an operator signs in. The sidebar shows the logged-in operator and a **Log out** button. Logging out returns the station to the login dialog; logging out from the Admin page also navigates back to the Dashboard.
+
+## Admin panel (`/admin`)
+
+Visible to operators with the `admin` role via the **Admin Panel** link in the sidebar. Admins can add, edit, deactivate and delete operators and reset passwords.
+
+### Clear database
+
+The **Danger Zone** section at the bottom of the admin panel has a **Clear Database** button. It permanently deletes all test runs and their results (including report and traceability data); operator accounts are kept. A warning dialog requires typing `DELETE` before the action is enabled. The backend also rejects the request unless it comes from a logged-in admin, includes the `DELETE` confirmation, and no run is in progress. The action is written to the log with the admin's username.
+
+---
+
 ## Dashboard (`/`)
 
 The main operator screen. Used to configure and run tests, and monitor live results.

@@ -75,6 +75,9 @@ class TestDB:
     def delete_operator(self, operator_id: int) -> None:
         self.db.delete_operator(operator_id)
 
+    def clear_runs(self) -> None:
+        self.db.clear_runs()
+
     def close(self) -> None:
         """Close database connection."""
         self.db.close()

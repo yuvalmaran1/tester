@@ -190,6 +190,112 @@ function OperatorRow({ op, currentId, onUpdate, onDelete, onChangePassword }) {
     );
 }
 
+const CLEAR_CONFIRMATION = 'DELETE';
+
+function ClearDatabaseSection() {
+    const [open, setOpen] = React.useState(false);
+    const [confirmText, setConfirmText] = React.useState('');
+    const [pending, setPending] = React.useState(false);
+    const [status, setStatus] = React.useState(null); // { success, message }
+
+    React.useEffect(() => {
+        const onResult = (data) => {
+            setPending(false);
+            if (data?.success) {
+                setOpen(false);
+                setConfirmText('');
+                setStatus({ success: true, message: 'All test runs and results were deleted.' });
+            } else {
+                setStatus({ success: false, message: data?.error || 'Failed to clear database' });
+            }
+        };
+        socket.on('clear_database_result', onResult);
+        return () => socket.off('clear_database_result', onResult);
+    }, []);
+
+    const close = () => {
+        if (pending) return;
+        setOpen(false);
+        setConfirmText('');
+    };
+
+    const handleConfirm = () => {
+        if (confirmText !== CLEAR_CONFIRMATION) return;
+        setPending(true);
+        setStatus(null);
+        socket.emit('clear_database', { confirm: confirmText });
+    };
+
+    return (
+        <div style={{
+            marginTop: '2rem', border: '1px solid rgba(239,68,68,0.5)', borderRadius: 8,
+            padding: '1rem', background: 'rgba(239,68,68,0.05)',
+        }}>
+            <div style={{ color: '#ef4444', fontWeight: 700, fontSize: '0.875rem', marginBottom: '0.5rem' }}>
+                Danger Zone
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                <div style={{ flex: 1, color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
+                    <div style={{ color: 'var(--text-primary)', fontWeight: 600 }}>Clear database</div>
+                    Permanently delete all test runs and results. Operator accounts are kept.
+                </div>
+                <BTN variant="danger" onClick={() => { setStatus(null); setOpen(true); }}>Clear Database</BTN>
+            </div>
+            {status && (
+                <div role="status" style={{
+                    marginTop: '0.75rem', fontSize: '0.8rem', padding: '0.5rem 0.75rem', borderRadius: 6,
+                    color: status.success ? '#10b981' : '#f87171',
+                    background: status.success ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)',
+                }}>
+                    {status.message}
+                </div>
+            )}
+
+            {open && (
+                <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="clear-db-title"
+                    onClick={close}
+                    style={{
+                        position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(0,0,0,0.7)',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    }}
+                >
+                    <div
+                        onClick={e => e.stopPropagation()}
+                        style={{
+                            background: 'var(--bg-card)', border: '1px solid #ef4444', borderRadius: 12,
+                            padding: '1.5rem', width: 420, boxShadow: '0 20px 60px rgba(0,0,0,0.6)',
+                        }}
+                    >
+                        <div id="clear-db-title" style={{ color: '#ef4444', fontWeight: 700, fontSize: '1rem', marginBottom: '0.75rem' }}>
+                            ⚠ Clear database?
+                        </div>
+                        <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', lineHeight: 1.5, marginBottom: '1rem' }}>
+                            This will <strong style={{ color: 'var(--text-primary)' }}>permanently delete all test runs and
+                            results</strong>, including their reports and traceability records. This action cannot be undone.
+                            Operator accounts are not affected.
+                        </div>
+                        <FIELD label={`Type ${CLEAR_CONFIRMATION} to confirm`}>
+                            <INPUT value={confirmText} onChange={setConfirmText} placeholder={CLEAR_CONFIRMATION} />
+                        </FIELD>
+                        {status && !status.success && (
+                            <div style={{ color: '#f87171', fontSize: '0.8rem', marginBottom: '0.75rem' }}>{status.message}</div>
+                        )}
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+                            <BTN variant="secondary" onClick={close} disabled={pending}>Cancel</BTN>
+                            <BTN variant="danger" onClick={handleConfirm} disabled={pending || confirmText !== CLEAR_CONFIRMATION}>
+                                {pending ? 'Deleting…' : 'Delete everything'}
+                            </BTN>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
 export default function AdminPage() {
     const [operators, setOperators] = React.useState([]);
     const [currentOp, setCurrentOp] = React.useState(null);
@@ -260,6 +366,8 @@ export default function AdminPage() {
                     onChangePassword={handleChangePassword}
                 />
             ))}
+
+            <ClearDatabaseSection />
         </div>
     );
 }

@@ -344,3 +344,19 @@ def test_migration_adds_serial_and_hash_columns(tmp_path):
         cols = [row[1] for row in con.execute('PRAGMA table_info(runs)').fetchall()]
     assert 'serial_number' in cols
     assert 'config_hash' in cols
+
+# ?? Clear runs ????????????????????????????????????????????????????????????????
+
+def test_clear_runs_deletes_runs_and_results_but_keeps_operators(db, tmp_path):
+    db.add_operator('admin', 'Admin', 'hash', 'admin')
+    run_id = db.create_run(_run())
+    db.append_result(_result('A'), run_id)
+
+    db.clear_runs()
+
+    assert json.loads(db.get_runs()) == []
+    assert db.get_available_tests() == []
+    assert [op['username'] for op in db.list_operators()] == ['admin']
+    with sqlite3.connect(str(tmp_path / "test.db")) as con:
+        assert con.execute("SELECT COUNT(*) FROM results").fetchone()[0] == 0
+    assert db.create_run(_run()) == 1
