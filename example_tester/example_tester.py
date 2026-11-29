@@ -23,6 +23,7 @@ from pydantic import Field
 from tester import Tester
 from tester.TesterConfig import TesterConfig
 from tester.StationConfig import StationConfig
+from tester.paths import app_path, data_path
 
 from instruments.simulated_instruments import (
     SimulatedPSU,
@@ -80,18 +81,20 @@ class SensorBoardTester(Tester):
     """
 
     def __init__(self, ui: bool = True) -> None:
+        # app_path: read-only program files; data_path: per-station data that survives
+        # upgrades (C:\ProgramData\<app_id> when installed, this folder when run from source)
         cfg = TesterConfig(
             name="Smart Sensor Board Production Tester",
             description="Production test system for the Smart Sensor Board (Wi-Fi + BLE, temp/humidity)",
             version="1.0.0",
-            db_config="./TestDB.db",
-            duts_file="./duts.json",
+            db_config=data_path("TestDB.db"),
+            duts_file=app_path("duts.json"),
             log_dir=None,
             ui=ui,
-            station_config_file="./station.json",
+            station_config_file=data_path("station.json"),
             station_config_class=SensorBoardStationConfig,
             company_name="Example Corp",
-            company_logo="./assets/company_logo.svg",
+            company_logo=app_path("assets", "company_logo.svg"),
         )
         super().__init__(cfg)
 

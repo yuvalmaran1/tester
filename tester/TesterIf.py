@@ -2,11 +2,14 @@ from flask import Flask, Response, has_request_context, request, send_file, \
                   send_from_directory, render_template, stream_with_context
 from flask_socketio import SocketIO
 from enum import Enum
+import os
 import pathlib
 import pyjson5 as json
 from time import sleep
 from .TestLogger import TestLogger
 from logging import StreamHandler
+
+DEFAULT_PORT = 5050  # override with the TESTER_PORT environment variable
 
 DUT_IMAGE_PATH = pathlib.Path(__file__).parent.resolve().joinpath('Assets').joinpath('dut.png')
 FRONTEND_BUILD_PATH = pathlib.Path(__file__).parent.joinpath('frontend')
@@ -142,7 +145,7 @@ class TesterIf:
 
         run_options = {
             'host': '0.0.0.0',
-            'port': 5050,
+            'port': int(os.environ.get('TESTER_PORT', DEFAULT_PORT)),
             'use_reloader': False,
             'allow_unsafe_werkzeug': True,
         }

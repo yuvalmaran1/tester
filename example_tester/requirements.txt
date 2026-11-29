@@ -1,0 +1,4 @@
+# Python dependencies bundled into the installer (paths are relative to this folder).
+# A tester in its own repository would pin the framework instead, e.g.
+#   tester @ git+https://github.com/yuvalmaran1/tester@v1.0.3
+..

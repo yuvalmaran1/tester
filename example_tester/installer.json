@@ -1,0 +1,15 @@
+// Installer definition for the example tester.
+// Build:  python -m tester.package build example_tester/installer.json --version 1.0.0
+// See doc/installer.md for every option.
+{
+    "name": "Smart Sensor Board Tester",
+    "app_id": "SmartSensorBoardTester",   // never change: data folder and upgrade key
+    "publisher": "Example Corp",
+    "entry": "example_tester.py",
+    "requirements": "requirements.txt",
+    "exclude": ["example_tester_code_duts.py", "example_tester_postgres.py"],
+    // Copied to C:\ProgramData\SmartSensorBoardTester on first install only.
+    // Leave this out to have the station configured from the setup screen instead.
+    "data_files": ["station.json"],
+    "port": 5050
+}
