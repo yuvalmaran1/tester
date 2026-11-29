@@ -9,8 +9,10 @@ Contains all methods responsible for running a test program:
   - Skip-state tracking (_store_original_skip_states, _track_program_modifications)
 """
 
+import copy
 import ctypes
 import threading
+import time
 from threading import Thread
 from datetime import datetime
 
@@ -48,7 +50,30 @@ class RunExecutorMixin:
         self.test_stats['done'] += 1
         self.test_stats[result.name] += 1
 
+    RETRY_ON = (TestResult.TestEval.FAIL, TestResult.TestEval.ERROR)
+
     def _execute_test_case(self, test_case: TestCase):
+        """Execute a test case, retrying it automatically after FAIL/ERROR when ``retry`` is set."""
+        attempts = 1 + test_case.config.retry
+        attempt = 1
+        while True:
+            self._execute_test_case_once(test_case)
+            if (attempt >= attempts or self.abort_run
+                    or test_case.result.result not in self.RETRY_ON):
+                break
+            attempt += 1
+            self.logger.warning(f"Test '{test_case.config.name}' {test_case.result.result.name} — "
+                                f"retrying (attempt {attempt} of {attempts})")
+            if not self._retry_wait(test_case.config.retry_delay):
+                break
+            self._reset_result(test_case.result)
+        if attempt > 1:
+            passed = test_case.result.result not in self.RETRY_ON
+            self._append_comment(test_case.result, f"Passed on attempt {attempt} of {attempts}"
+                                 if passed else f"Failed after {attempt} attempts")
+        self._check_abort_on_failure(test_case)
+
+    def _execute_test_case_once(self, test_case: TestCase):
         """Execute user-provided test code without allowing it to escape the run."""
         try:
             test_case.execute(self.run_data)
@@ -57,7 +82,68 @@ class RunExecutorMixin:
             test_case.result.comment = str(exc)
             test_case.result.result = TestResult.TestEval.ERROR
             self.logger.error(f"Test '{test_case.config.name}' escaped execution protection: {exc}")
-        self._check_abort_on_failure(test_case)
+
+    @staticmethod
+    def _reset_result(result: TestResult):
+        result.value = None
+        result.result = TestResult.TestEval.UNKNOWN
+        result.comment = ''
+        result.plot_data = {}
+
+    @staticmethod
+    def _append_comment(result: TestResult, text: str):
+        result.comment = f"{result.comment} | {text}" if result.comment else text
+
+    def _retry_wait(self, delay: float) -> bool:
+        """Sleep before a retry; returns False when the run was aborted meanwhile."""
+        end = time.monotonic() + max(0.0, delay)
+        while not self.abort_run and time.monotonic() < end:
+            time.sleep(min(0.1, end - time.monotonic()))
+        return not self.abort_run
+
+    def _record_result(self, result: TestResult, run_id):
+        """Persist a result, or hold it back while a suite/program attempt may still be retried."""
+        if getattr(self, '_pending_results', None) is not None:
+            self._pending_results.append(result)
+        else:
+            self.db.append_result(result, run_id)
+
+    def _execute_with_retry(self, scope: str, retry: int, delay: float, results, body):
+        """Run ``body`` and re-run it after a FAIL/ERROR in ``results`` (up to ``retry`` times).
+
+        Results are only persisted for the final attempt; live statistics are rolled
+        back before each new attempt.
+        """
+        if retry <= 0:
+            return body()
+        attempts = 1 + retry
+        outer = getattr(self, '_pending_results', None)
+        stats, active_test, failure_stop = copy.deepcopy(self.test_stats), self.active_test, self.failure_stop
+        attempt = 1
+        while True:
+            self._pending_results = []
+            body()
+            pending = self._pending_results
+            failed = any(r.result in self.RETRY_ON for r in results)
+            if attempt >= attempts or self.abort_run or not failed:
+                break
+            attempt += 1
+            self.logger.warning(f"{scope} failed — retrying (attempt {attempt} of {attempts})")
+            if not self._retry_wait(delay):
+                break
+            self.test_stats = copy.deepcopy(stats)
+            self.active_test = active_test
+            self.failure_stop = failure_stop
+            for r in results:
+                self._reset_result(r)
+            self._update_run()
+            self._update_tester()
+        if attempt > 1:
+            for r in results:
+                self._append_comment(r, f"{scope} attempt {attempt} of {attempts}")
+        self._pending_results = outer
+        for r in pending:
+            self._record_result(r, self.test_run.run_id)
 
     def _check_abort_on_failure(self, test_case: TestCase):
         """Stop the run (cleanups still execute) when an ``abortonfailure`` test fails or errors."""
@@ -73,6 +159,13 @@ class RunExecutorMixin:
             test_case.result.comment = f"Run stopped after '{self.failure_stop}' failed"
 
     def _execute_testsuite(self, ts: TestSuite, run_id, skip_suite: bool = False):
+        results = ([ts.setup.result] if ts.setup else []) + [tc.result for tc in ts.testcases] \
+            + ([ts.cleanup.result] if ts.cleanup else [])
+        retry = 0 if skip_suite else ts.retry
+        self._execute_with_retry(f"Suite '{ts.name}'", retry, ts.retry_delay, results,
+                                 lambda: self._execute_testsuite_once(ts, run_id, skip_suite))
+
+    def _execute_testsuite_once(self, ts: TestSuite, run_id, skip_suite: bool = False):
         skip_testcases = False
         self._update_status(f"Executing Test Suite '{ts.name}'")
         if ts.setup:
@@ -93,7 +186,7 @@ class RunExecutorMixin:
                 skip_testcases = ts.setup.result.result != TestResult.TestEval.PASS
                 if ts.setup.result.result == TestResult.TestEval.ABORTED:
                     self.abort_run = True
-            self.db.append_result(ts.setup.result, run_id)
+            self._record_result(ts.setup.result, run_id)
             self._update_run()
             self._test_done(ts.setup.result.result)
             self.active_test += 1
@@ -119,7 +212,7 @@ class RunExecutorMixin:
                 self._execute_test_case(tc)
                 if tc.result.result == TestResult.TestEval.ABORTED:
                     self.abort_run = True
-            self.db.append_result(tc.result, run_id)
+            self._record_result(tc.result, run_id)
             self._update_run()
             self._test_done(tc.result.result)
             self.active_test += 1
@@ -140,7 +233,7 @@ class RunExecutorMixin:
                             ts.cleanup.result.comment = "Skipped by user"
             else:
                 self._execute_test_case(ts.cleanup)
-            self.db.append_result(ts.cleanup.result, run_id)
+            self._record_result(ts.cleanup.result, run_id)
             self._update_run()
             self._test_done(ts.cleanup.result.result)
             self.active_test += 1
@@ -249,7 +342,7 @@ class RunExecutorMixin:
         run_id = self.db.append_run(self.test_run)
         self.test_run.run_id = run_id
         self._update_run()
-        skip_all = False
+        self._pending_results = None
 
         self.logger.info(f"Starting Program '{self.active_program.name}'. RunID: {run_id}")
         if self.serial_number:
@@ -257,6 +350,28 @@ class RunExecutorMixin:
         self.logger.info(f"Config hash: {self.config_hash[:12]}…")
         self.logger.info(f"Station config hash: {self.station_config_hash[:12]}…")
 
+        program = self.active_program
+        run_data_before = dict(self.run_data)
+        self._execute_with_retry(f"Program '{program.name}'", program.retry, program.retry_delay,
+                                 list(self.test_run.test_results),
+                                 lambda: self._execute_program_once(run_id, run_data_before))
+
+        self.run_data = None
+        self.running = False
+        self.test_run.end()
+        self._track_program_modifications()
+        self._update_status("Idle")
+        self.active_test = -1
+        self._update_tester()
+        self.logger.info(f"Program '{self.active_program.name}' done. RunID: {run_id}. Result: {self.test_run.result.name}")
+        self.logger.stop_run()
+        self.db.update_run_end(self.test_run)
+        self.attachment.set_run(None)
+
+    def _execute_program_once(self, run_id, run_data_before):
+        """One attempt of the whole program: DUT setup, all suites, DUT cleanup."""
+        self.run_data = dict(run_data_before)
+        skip_all = False
         self._update_status(f"Executing {self.active_dut.name} Setup")
         if self.dut_setup:
             self._update_status(f"Executing Test Case '{self.dut_setup.config.name}'")
@@ -264,7 +379,7 @@ class RunExecutorMixin:
             skip_all = self.dut_setup.result.result != TestResult.TestEval.PASS
             if self.dut_setup.result.result == TestResult.TestEval.ABORTED:
                 self.abort_run = True
-            self.db.append_result(self.dut_setup.result, run_id)
+            self._record_result(self.dut_setup.result, run_id)
             self._update_run()
             self._test_done(self.dut_setup.result.result)
             self.active_test += 1
@@ -278,24 +393,11 @@ class RunExecutorMixin:
         if self.dut_cleanup:
             self._update_status(f"Executing Test Case '{self.dut_cleanup.config.name}'")
             self._execute_test_case(self.dut_cleanup)
-            skip_all = self.dut_cleanup.result.result != TestResult.TestEval.PASS
-            self.db.append_result(self.dut_cleanup.result, run_id)
+            self._record_result(self.dut_cleanup.result, run_id)
             self._update_run()
             self._test_done(self.dut_cleanup.result.result)
             self.active_test += 1
             self.logger.info(f"Test '{self.dut_cleanup.config.name}' complete. Result: {self.dut_cleanup.result.result.name}")
-
-        self.run_data = None
-        self.running = False
-        self.test_run.end()
-        self._track_program_modifications()
-        self._update_status("Idle")
-        self.active_test = -1
-        self._update_tester()
-        self.logger.info(f"Program '{self.active_program.name}' done. RunID: {run_id}. Result: {self.test_run.result.name}")
-        self.logger.stop_run()
-        self.db.update_run_end(self.test_run)
-        self.attachment.set_run(None)
 
     def _create_run(self):
         tester_info = {

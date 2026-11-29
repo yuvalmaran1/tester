@@ -406,6 +406,29 @@ Set `"admin_only": true` on a program (e.g. calibration or engineering programs)
 
 Admin-only programs are hidden from the program list for other operators and cannot be selected or run by them — the backend refuses the run from the UI and returns `403` from the REST API. When an admin logs out while such a program is selected, the tester switches to the first program the next operator may use.
 
+### Retry on failure
+
+Tests, suites and programs can be retried automatically when they end in `FAIL` or `ERROR`. `retry` is the number of **extra** attempts; `retry_delay` (seconds, optional) waits between attempts:
+
+```jsonc
+// test case: re-run just this test
+{ "name": "Wi-Fi RSSI", "test": "RssiTest", "retry": 2, "retry_delay": 1.0 }
+
+// suite: re-run setup, all test cases and cleanup
+{ "name": "Communication", "module": "...", "retry": 1, "testcases": [ ... ] }
+
+// suite entry in a program: overrides the suite's own retry for this program
+"testsuites": [ { "testsuite": "Communication", "retry": 2 } ]
+
+// program: re-run DUT setup, every suite and DUT cleanup
+{ "name": "Full Production", "retry": 1, "testsuites": [ ... ] }
+```
+
+- Only the **final attempt** is stored in the run and the report; the live statistics are rolled back before each new attempt.
+- When a test passes after more than one attempt its comment says so (e.g. `Passed on attempt 3 of 3`); if it still fails, `Failed after 3 attempts`. Results of a retried suite or program are annotated with the attempt that was kept (e.g. `Suite 'Communication' attempt 2 of 2`).
+- A run stopped by the operator (`ABORTED`) is never retried. `abortonfailure` is evaluated after a test's retries are exhausted; inside a retried suite or program, a new attempt clears it.
+- Each program attempt starts with the `run_data` the program started with.
+
 ### Suite repetitions
 
 ```jsonc

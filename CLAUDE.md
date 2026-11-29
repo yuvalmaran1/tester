@@ -151,6 +151,7 @@ Two fields are automatically recorded with every test run for ISO 9001 complianc
 
 - `StationConfig` subclasses drive the Admin → Station Settings form via `model_json_schema()`; use `pydantic.Field(title=..., description=...)` and `SecretStr` for secrets. File helpers live in `tester/StationConfig.py`.
 - A missing/invalid `station.json` or a failing `_init()` never raises (any `ui` setting): the tester enters setup mode (`setup_required`, `setup_reason` = missing_config/invalid_config/init_failed, `setup_error`, `setup_detail` traceback). Runs are refused; REST `/req/` returns 503 with the reason; `retry_init` socket event re-runs `_init()`.
+- `retry`/`retry_delay` on test cases (TestConfig), suites, program suite entries and programs: automatic re-run after FAIL/ERROR (`RunExecutorMixin._execute_test_case` / `_execute_with_retry`). Inside a retried scope DB writes are held in `_pending_results` so only the final attempt is stored; always persist results via `_record_result()`.
 - Programs with `admin_only: true` are filtered from `state['programs']` for non-admins and refused by `run()` (PermissionError) and REST (403).
 - Saving backs up the old file, writes atomically, calls `_close(assets)` then `_init()`, and rebuilds DUTs (`_rebuild_duts()`, shared with the Reload handler).
 

@@ -88,3 +88,17 @@ class SlowTest(PassFailTestCase):
     def _execute(self, config: TestConfig, assets, run_data: dict) -> TestResult.TestEval:
         time.sleep(1)
         return TestResult.TestEval.PASS
+
+
+#: Attempt counters for FlakyTest, keyed by attr['flaky_key'].
+FLAKY_CALLS = {}
+
+
+class FlakyTest(PassFailTestCase):
+    """FAILs the first ``attr['fail_times']`` calls (per ``attr['flaky_key']``), then PASSes."""
+    def _execute(self, config: TestConfig, assets, run_data: dict) -> TestResult.TestEval:
+        key = config.attr.get('flaky_key', config.name)
+        FLAKY_CALLS[key] = FLAKY_CALLS.get(key, 0) + 1
+        if FLAKY_CALLS[key] <= config.attr.get('fail_times', 0):
+            return TestResult.TestEval.FAIL
+        return TestResult.TestEval.PASS
