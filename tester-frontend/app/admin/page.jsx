@@ -127,7 +127,7 @@ function OperatorRow({ op, currentId, onUpdate, onDelete, onChangePassword }) {
             <div style={{
                 display: 'flex', alignItems: 'center', gap: '0.75rem',
                 padding: '0.6rem 0.75rem', background: 'var(--bg-base)',
-                borderRadius: 8, border: '1px solid #1e2a3a', marginBottom: '0.5rem',
+                borderRadius: 8, border: '1px solid var(--border)', marginBottom: '0.5rem',
             }}>
                 <div style={{ flex: 1 }}>
                     <span style={{ color: 'var(--text-primary)', fontWeight: 600, fontSize: '0.875rem' }}>{op.display_name}</span>

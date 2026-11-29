@@ -18,12 +18,12 @@ const createAppTheme = (mode) => createTheme({
         secondary: { main: mode === 'dark' ? '#a5b4fc' : '#475569' },
         background: mode === 'dark'
             ? { default: '#0d1117', paper: '#161b2e' }
-            : { default: '#f8fafc', paper: '#ffffff' },
+            : { default: '#eef1f6', paper: '#ffffff' },
         text: {
             primary: mode === 'dark' ? '#f1f5f9' : '#172033',
             secondary: mode === 'dark' ? '#cbd5e1' : '#526077',
         },
-        divider: mode === 'dark' ? '#3d4a5f' : '#d8e0ea',
+        divider: mode === 'dark' ? '#3d4a5f' : '#c9d2de',
     },
     shape: { borderRadius: 8 },
     typography: {
@@ -39,7 +39,7 @@ const createAppTheme = (mode) => createTheme({
             styleOverrides: {
                 paper: {
                     backgroundColor: mode === 'dark' ? '#1e2640' : '#ffffff',
-                    border: `1px solid ${mode === 'dark' ? '#3d4a5f' : '#d8e0ea'}`,
+                    border: `1px solid ${mode === 'dark' ? '#3d4a5f' : '#c9d2de'}`,
                 },
             },
         },
@@ -47,7 +47,7 @@ const createAppTheme = (mode) => createTheme({
             styleOverrides: {
                 paper: {
                     backgroundColor: mode === 'dark' ? '#1e2640' : '#ffffff',
-                    border: `1px solid ${mode === 'dark' ? '#3d4a5f' : '#d8e0ea'}`,
+                    border: `1px solid ${mode === 'dark' ? '#3d4a5f' : '#c9d2de'}`,
                 },
             },
         },

@@ -2,7 +2,7 @@ from typing import List
 from importlib import import_module, reload
 from .TestCase import TestCase
 from .TestResult import TestResult
-from .TestConfig import TestConfig
+from .TestConfig import TestConfig, parse_retry
 
 class TestSuite:
     def __init__(self) -> None:
@@ -12,6 +12,8 @@ class TestSuite:
         self.setup: TestCase = None
         self.cleanup: TestCase = None
         self.attr = {}
+        self.retry = 0          # extra attempts of the whole suite after a FAIL/ERROR
+        self.retry_delay = 0.0
 
     def append_test(self, test: TestCase):
         self.testcases.append(test)
@@ -21,6 +23,8 @@ class TestSuite:
         s = TestSuite()
         s.name = d.get('name', s.name)
         s.attr = d.get('attr', {})
+        s.retry = parse_retry(d.get('retry', 0))
+        s.retry_delay = float(d.get('retry_delay', 0.0))
 
         mod = import_module(d.get('module'))
         if debug_reload:

@@ -65,9 +65,14 @@ class StateManagerMixin:
             "serial_number": self.serial_number,
             "ui_theme": self.station_config.ui_theme,
             "setup_required": self.setup_required,
+            "setup_reason": self.setup_reason,
             "setup_error": self.setup_error,
+            "setup_errors": self.setup_errors,
+            "setup_detail": self.setup_detail,
+            "ready": not self.setup_required and not self.station_busy,
             "company_name": self.config.company_name,
             "company_logo": self._get_company_logo_handler() is not None,
+            "has_manual": self._get_manual_handler() is not None,
         }
         if emit:
             self.interface.emit_event(TesterRequest.Tester.value, self.state['tester'])
@@ -80,7 +85,7 @@ class StateManagerMixin:
 
     def _update_programs(self, emit=True):
         if self.active_dut:
-            self.state['programs'] = [p.name for p in self.active_dut.programs]
+            self.state['programs'] = [p.name for p in self.active_dut.programs if self._program_allowed(p)]
             self._update_tester(emit)
             if emit:
                 self.interface.emit_event(TesterRequest.State.value, self.state)

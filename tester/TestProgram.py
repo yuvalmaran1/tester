@@ -3,7 +3,7 @@ from typing import List
 from importlib import import_module, reload
 from .TestResult import TestResult
 from .TestCase import TestCase
-from .TestConfig import TestConfig
+from .TestConfig import TestConfig, parse_retry
 from .TestSuite import TestSuite
 
 class TestProgram:
@@ -16,6 +16,9 @@ class TestProgram:
         self.attr_schema = {}
         self.sn_generator = None       # StringTestCase instance, or None for manual UI input
         self.default_serial_number = ''  # pre-filled value when program is selected
+        self.admin_only = False          # only operators with the admin role may select/run it
+        self.retry = 0                   # extra attempts of the whole program after a FAIL/ERROR
+        self.retry_delay = 0.0
 
     @staticmethod
     def from_dict(d, test_suits: List[TestSuite], assets=None, debug_reload: bool = False):
@@ -25,6 +28,9 @@ class TestProgram:
         p.attr = d.get('attr', {})
         p.attr_schema = d.get('attr_schema', {"type": "object", "properties": {}})
         p.default_serial_number = d.get('default_serial_number', '')
+        p.admin_only = bool(d.get('admin_only', False))
+        p.retry = parse_retry(d.get('retry', 0))
+        p.retry_delay = float(d.get('retry_delay', 0.0))
 
         sn_spec = d.get('sn_generator')
         if sn_spec:
@@ -81,6 +87,11 @@ class TestProgram:
                         final_name = f"{ts.name} Rep#{rep_num}"
                     else:
                         final_name = ts.name
+
+                # A program's suite entry may override the suite's retry settings
+                if isinstance(ts_item, dict):
+                    ts.retry = parse_retry(ts_item.get('retry', ts.retry))
+                    ts.retry_delay = float(ts_item.get('retry_delay', ts.retry_delay))
 
                 # Set the testsuite name
                 ts.name = final_name

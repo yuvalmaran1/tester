@@ -2,11 +2,14 @@ from flask import Flask, Response, has_request_context, request, send_file, \
                   send_from_directory, render_template, stream_with_context
 from flask_socketio import SocketIO
 from enum import Enum
+import os
 import pathlib
 import pyjson5 as json
 from time import sleep
 from .TestLogger import TestLogger
 from logging import StreamHandler
+
+DEFAULT_PORT = 5050  # override with the TESTER_PORT environment variable; TESTER_HOST sets the listen address
 
 DUT_IMAGE_PATH = pathlib.Path(__file__).parent.resolve().joinpath('Assets').joinpath('dut.png')
 FRONTEND_BUILD_PATH = pathlib.Path(__file__).parent.joinpath('frontend')
@@ -63,6 +66,7 @@ class TesterRequest(Enum):
     StationConfig = "station_config"
     SaveStationConfig = "save_station_config"
     SaveStationConfigResult = "save_station_config_result"
+    RetryInit = "retry_init"
     SetSerial = "set_serial"
     SerialNumber = "serial_number"
 
@@ -82,6 +86,7 @@ class TesterIf:
         self.set_program_handler = None
         self.get_dut_image_handler = None
         self.get_company_logo_handler = None
+        self.get_manual_handler = None
         self.get_report_handler = None
         self.get_pdf_report_handler = None
         self.get_runs_handler = None
@@ -105,6 +110,7 @@ class TesterIf:
         self.clear_database_handler = None
         self.get_station_config_handler = None
         self.save_station_config_handler = None
+        self.retry_init_handler = None
         self.set_serial_handler = None
         self.register_request('connect', self._connect_handler)
         self.register_request('disconnect', self._disconnect_handler)
@@ -127,6 +133,7 @@ class TesterIf:
         self.register_request(TesterRequest.ClearDatabase.value, self._clear_database_handler)
         self.register_request(TesterRequest.GetStationConfig.value, self._get_station_config_handler)
         self.register_request(TesterRequest.SaveStationConfig.value, self._save_station_config_handler)
+        self.register_request(TesterRequest.RetryInit.value, self._retry_init_handler)
         self.register_request(TesterRequest.SetSerial.value, self._set_serial_handler)
         self._add_endpoints()
         log_handler = SocketLogHandler(self)
@@ -138,8 +145,8 @@ class TesterIf:
             raise ValueError("ssl_cert_file and ssl_key_file must be configured together")
 
         run_options = {
-            'host': '0.0.0.0',
-            'port': 5050,
+            'host': os.environ.get('TESTER_HOST', '0.0.0.0'),
+            'port': int(os.environ.get('TESTER_PORT', DEFAULT_PORT)),
             'use_reloader': False,
             'allow_unsafe_werkzeug': True,
         }
@@ -157,6 +164,7 @@ class TesterIf:
         self._add_endpoint(endpoint='/<path:path>', endpoint_name='/<path:path>', handler=self.file_handler)
         self._add_endpoint(endpoint='/dut_image', endpoint_name='/dut_image', handler=self._get_dut_image_handler)
         self._add_endpoint(endpoint='/company_logo', endpoint_name='/company_logo', handler=self._get_company_logo_handler)
+        self._add_endpoint(endpoint='/manual', endpoint_name='/manual', handler=self._get_manual_handler)
         self._add_endpoint(endpoint='/get_report', endpoint_name='/get_report', handler=self._get_report_handler)
         self._add_endpoint(endpoint='/get_report_pdf', endpoint_name='/get_report_pdf', handler=self._get_pdf_report_handler)
         self._add_endpoint(endpoint='/get_runs', endpoint_name='/get_runs', handler=self._get_runs_handler)
@@ -252,7 +260,12 @@ class TesterIf:
     def _request_handler(self):
         if request.method == 'GET':
             state = self.get_state_handler()
-            return Response(json.dumps(state["tester"]), mimetype="text/json")
+            tester = state["tester"]
+            if tester.get("ready", True):
+                return Response(json.dumps(tester), mimetype="text/json")
+            # 503 tells REST clients the tester cannot run tests; the body says why
+            body = dict(tester, error=tester.get("setup_error") or "Tester not ready")
+            return Response(json.dumps(body), status=503, mimetype="text/json")
         elif request.method == 'POST' and self.request_handler:
             rsp = self.request_handler(request.json)
             if rsp:
@@ -272,6 +285,12 @@ class TesterIf:
         if logo is None:
             return Response(status=404)
         return send_file(logo)
+
+    def _get_manual_handler(self):
+        manual = self.get_manual_handler() if self.get_manual_handler else None
+        if manual is None:
+            return Response(status=404)
+        return send_file(manual, mimetype='application/pdf')
 
     def _get_available_tests_handler(self):
         if self.get_available_tests_handler:
@@ -414,6 +433,10 @@ class TesterIf:
     def _save_station_config_handler(self, data=None):
         if self.save_station_config_handler:
             self.save_station_config_handler(data)
+
+    def _retry_init_handler(self, data=None):
+        if self.retry_init_handler:
+            self.retry_init_handler()
 
     def _set_serial_handler(self, data):
         if self.set_serial_handler:

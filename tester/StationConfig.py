@@ -128,7 +128,7 @@ def _reveal(obj):
 
 def load_station_file(path) -> dict:
     """Parse station.json (JSON5). Raises FileNotFoundError if it does not exist."""
-    with open(path, 'r', encoding='utf-8') as f:
+    with open(path, 'r', encoding='utf-8-sig') as f:
         raw = json.load(f)
     if not isinstance(raw, dict):
         raise ValueError('top-level value must be an object')

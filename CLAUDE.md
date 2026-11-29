@@ -54,6 +54,8 @@ npm run lint         # ESLint
 
 ### Releases
 
+Installers: `python -m tester.package build <installer.json>` (`tester/package/`) builds an offline Inno Setup installer (embedded Python + deps + Tcl/Tk, launcher window `tester/desktop.py`); PDF user manual from the `manual` section (`tester/manual/`: standard chapters in `content.py` + generated DUT/station reference + tester chapters), served at `/manual`; data goes to `tester.paths.data_path()` (ProgramData when installed). Reusable workflow: `.github/workflows/build-installer.yml`. See `doc/installer.md`.
+
 Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`: it builds the wheel/sdist with `TESTER_VERSION` taken from the tag (read by `setup.py`), runs the tests, and attaches `dist/*` to a GitHub Release. CI does **not** build the frontend — the committed `tester/frontend/` output is packaged as-is, so always rebuild and commit it locally after frontend changes.
 
 ## Architecture
@@ -150,7 +152,9 @@ Two fields are automatically recorded with every test run for ISO 9001 complianc
 ## Station Configuration UI
 
 - `StationConfig` subclasses drive the Admin → Station Settings form via `model_json_schema()`; use `pydantic.Field(title=..., description=...)` and `SecretStr` for secrets. File helpers live in `tester/StationConfig.py`.
-- With `ui=True`, a missing/invalid `station.json` or a failing `_init()` puts the tester in setup mode (`tester.setup_required`) instead of raising; runs are refused until an admin saves a valid config. Headless (`ui=False`) still raises.
+- A missing/invalid `station.json` or a failing `_init()` never raises (any `ui` setting): the tester enters setup mode (`setup_required`, `setup_reason` = missing_config/invalid_config/init_failed, `setup_error`, `setup_detail` traceback). Runs are refused; REST `/req/` returns 503 with the reason; `retry_init` socket event re-runs `_init()`.
+- `retry`/`retry_delay` on test cases (TestConfig), suites, program suite entries and programs: automatic re-run after FAIL/ERROR (`RunExecutorMixin._execute_test_case` / `_execute_with_retry`). Inside a retried scope DB writes are held in `_pending_results` so only the final attempt is stored; always persist results via `_record_result()`.
+- Programs with `admin_only: true` are filtered from `state['programs']` for non-admins and refused by `run()` (PermissionError) and REST (403).
 - Saving backs up the old file, writes atomically, calls `_close(assets)` then `_init()`, and rebuilds DUTs (`_rebuild_duts()`, shared with the Reload handler).
 
 ### Serial Number Generator

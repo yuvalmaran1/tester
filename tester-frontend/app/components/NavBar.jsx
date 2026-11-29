@@ -56,14 +56,23 @@ export default function Sidebar() {
     const [operator, setOperator] = useState(undefined); // undefined = not yet received
     const [companyName, setCompanyName] = useState('');
     const [hasCompanyLogo, setHasCompanyLogo] = useState(false);
-    const [setupRequired, setSetupRequired] = useState(false);
+    const [hasManual, setHasManual] = useState(false);
+    const [setup, setSetup] = useState(null);
 
     useEffect(() => {
         const applyBranding = (tester) => {
             if (!tester) return;
             if ('company_name' in tester) setCompanyName(tester.company_name || '');
             if ('company_logo' in tester) setHasCompanyLogo(Boolean(tester.company_logo));
-            if ('setup_required' in tester) setSetupRequired(Boolean(tester.setup_required));
+            if ('has_manual' in tester) setHasManual(Boolean(tester.has_manual));
+            if ('setup_required' in tester) {
+                setSetup(tester.setup_required ? {
+                    reason: tester.setup_reason,
+                    error: tester.setup_error,
+                    errors: tester.setup_errors || [],
+                    detail: tester.setup_detail,
+                } : null);
+            }
         };
         const onTester = (data) => {
             if (data?.name) setTesterName(data.name);
@@ -98,7 +107,7 @@ export default function Sidebar() {
             }}
         >
             <LoginDialog show={operator === null} />
-            <SetupScreen show={setupRequired} operator={operator} testerName={testerName} onLogout={handleLogout} />
+            <SetupScreen setup={setup} operator={operator} testerName={testerName} onLogout={handleLogout} />
 
             {/* Brand */}
             <div style={{ borderBottom: `1px solid ${theme.palette.divider}`, padding: '1rem 1.25rem' }}>
@@ -150,6 +159,21 @@ export default function Sidebar() {
                         </Link>
                     );
                 })}
+                {hasManual && (
+                    <a
+                        href="/manual"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150"
+                        style={{ color: theme.palette.text.secondary, borderLeft: '2px solid transparent' }}
+                    >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                                d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+                        </svg>
+                        User manual
+                    </a>
+                )}
             </nav>
 
             <div className="px-4 py-2 flex justify-end">

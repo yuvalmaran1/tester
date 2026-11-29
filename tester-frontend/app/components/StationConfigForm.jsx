@@ -55,7 +55,7 @@ function ErrorBox({ title, errors }) {
  * Schema-driven editor for station.json. The schema comes from the tester's
  * StationConfig Pydantic model, so every tester gets a form for its own fields.
  */
-export default function StationConfigForm({ onSaved }) {
+export default function StationConfigForm({ onSaved, showSetupError = true }) {
     const [config, setConfig] = React.useState(null);
     const [values, setValues] = React.useState({});
     const [clientErrors, setClientErrors] = React.useState([]);
@@ -110,7 +110,7 @@ export default function StationConfigForm({ onSaved }) {
         socket.emit('save_station_config', payload);
     };
 
-    const showLoadError = !result && config.setup_required;
+    const showLoadError = showSetupError && !result && config.setup_required;
 
     return (
         <div>
