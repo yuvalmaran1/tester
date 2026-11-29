@@ -54,7 +54,7 @@ npm run lint         # ESLint
 
 ### Releases
 
-Installers: `python -m tester.package build <installer.json>` (`tester/package/`) builds an offline Inno Setup installer (embedded Python + deps + Tcl/Tk, launcher window `tester/desktop.py`); data goes to `tester.paths.data_path()` (ProgramData when installed). Reusable workflow: `.github/workflows/build-installer.yml`. See `doc/installer.md`.
+Installers: `python -m tester.package build <installer.json>` (`tester/package/`) builds an offline Inno Setup installer (embedded Python + deps + Tcl/Tk, launcher window `tester/desktop.py`); PDF user manual from the `manual` section (`tester/manual/`: standard chapters in `content.py` + generated DUT/station reference + tester chapters), served at `/manual`; data goes to `tester.paths.data_path()` (ProgramData when installed). Reusable workflow: `.github/workflows/build-installer.yml`. See `doc/installer.md`.
 
 Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`: it builds the wheel/sdist with `TESTER_VERSION` taken from the tag (read by `setup.py`), runs the tests, and attaches `dist/*` to a GitHub Release. CI does **not** build the frontend — the committed `tester/frontend/` output is packaged as-is, so always rebuild and commit it locally after frontend changes.
 

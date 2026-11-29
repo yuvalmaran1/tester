@@ -14,5 +14,10 @@
     // "local": only this PC can open the UI (no firewall rule).
     // "lan": other machines can reach the UI / REST API (adds a firewall rule).
     "network": "local",
-    "port": 5050
+    "port": 5050,
+    // PDF user manual, installed with a Start-menu shortcut and linked from the web UI
+    "manual": {
+        "station_config": "example_tester:SensorBoardStationConfig",
+        "chapters": ["manual/fixture-setup.md"]
+    }
 }

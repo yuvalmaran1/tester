@@ -1,4 +1,6 @@
-"""Installer builder (tester.package) and desktop launcher helpers."""
+"""Installer builder (tester.package), user manual and desktop launcher helpers."""
+import json
+
 import pytest
 from pydantic import ValidationError
 
@@ -66,3 +68,53 @@ def test_lan_network_adds_firewall_rule_and_local_only_removes_it(tmp_path):
 ])
 def test_desktop_status_text(alive, error, code, body, expected):
     assert describe(alive, error, code, body or {}) == expected
+
+
+# ?? User manual ???????????????????????????????????????????????????????????????
+
+def test_manual_contains_operator_chapters_custom_chapter_and_tester_data(tmp_path):
+    pymupdf = pytest.importorskip("pymupdf")
+    from tester.manual import ManualConfig, build_manual
+    (tmp_path / "duts.json").write_text(json.dumps({"duts": [{
+        "name": "Board X", "description": "desc", "product_id": "PX-1",
+        "programs": [{"name": "Calib", "admin_only": True, "retry": 1, "testsuites": ["Rails"]}],
+        "testsuites": [{"name": "Rails", "retry": 2, "testcases": [
+            {"name": "3V3", "unit": "V", "tolerance": {"min": 3.2, "max": 3.4}, "abortonfailure": True},
+            {"name": "FW", "tolerance": {"expected": "1.2"}, "retry": 3}]}],
+    }]}))
+    (tmp_path / "chapter.md").write_text("# Fixture & safety\n\n1. Wear **ESD** strap\n\n> careful\n")
+
+    pdf = build_manual(tmp_path, tmp_path / "out" / "manual.pdf", name="Rig", version="2.0",
+                       config=ManualConfig(chapters=["chapter.md"]))
+
+    doc = pymupdf.open(pdf)
+    text = " ".join(page.get_text() for page in doc).replace("\n", " ")
+    chapters = [t for level, t, _ in doc.get_toc() if level == 1]
+    assert chapters[0] == "Starting the tester" and chapters[-1] == "Troubleshooting"
+    assert chapters.index("Fixture & safety") < chapters.index("Devices and test programs")
+    for expected in ("Rig User Manual", "Version 2.0", "3.2 to 3.4", "= 1.2", "stops the run if it fails",
+                     "retried up to 3x", "administrators only", "repeated up to 1x on failure", "UI theme"):
+        assert expected in text, expected
+
+
+def test_manual_route_and_state(make_tester, tmp_path, monkeypatch):
+    t = make_tester()
+    assert t.state["tester"]["has_manual"] is False
+    assert t.interface.app.test_client().get("/manual").status_code == 404
+
+    (tmp_path / "user-manual.pdf").write_bytes(b"%PDF-1.4 test")
+    monkeypatch.setenv("TESTER_APP_DIR", str(tmp_path))
+    t._update_tester(emit=False)
+
+    response = t.interface.app.test_client().get("/manual")
+    assert t.state["tester"]["has_manual"] is True
+    assert response.status_code == 200 and response.mimetype == "application/pdf"
+
+
+def test_installer_shortcut_for_manual(tmp_path):
+    from tester.manual import ManualConfig
+    with_manual = render_iss(_cfg(manual=ManualConfig()), "1.0", tmp_path, tmp_path, None, False)
+    without = render_iss(_cfg(), "1.0", tmp_path, tmp_path, None, False)
+
+    assert "User Manual\"; Filename: \"{app}\\app\\user-manual.pdf\"" in with_manual
+    assert "User Manual" not in without

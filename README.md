@@ -170,6 +170,6 @@ Open `http://localhost:5050` — select the DUT, select the program, press **Run
 | [Utilities](doc/utilities.md) | Dialogs, file attachments, comments, logging |
 | [User Interface](doc/ui.md) | Dashboard, run history, and test query views |
 | [Reports](doc/reports.md) | Generating HTML reports and what they contain |
-| [Windows Installer](doc/installer.md) | Packaging a tester as an offline installer with a launcher window; release workflow |
+| [Windows Installer](doc/installer.md) | Packaging a tester as an offline installer with a launcher window and PDF user manual; release workflow |
 | [Architecture](doc/architecture.md) | Class hierarchy, state management, database, frontend |
 | [Database Setup](doc/DATABASE_SETUP.md) | SQLite and PostgreSQL/Supabase configuration |

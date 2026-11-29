@@ -34,6 +34,7 @@ import pyjson5 as json
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import templates
+from ..manual import MANUAL_FILE, ManualConfig, build_manual
 
 PYTHON_EMBED_URL = "https://www.python.org/ftp/python/{v}/python-{v}-embed-amd64.zip"
 DEFAULT_EXCLUDE = [
@@ -63,6 +64,7 @@ class InstallerConfig(BaseModel):
                              "'lan': other machines can reach the UI/REST API (0.0.0.0 + firewall rule)")
     icon: Optional[str] = Field(None, description=".ico file for the installer and shortcuts")
     python_version: Optional[str] = Field(None, description="Embedded CPython version; defaults to the build Python's version")
+    manual: Optional[ManualConfig] = Field(None, description="Generate a PDF user manual (see tester.manual)")
 
     @classmethod
     def load(cls, path) -> "InstallerConfig":
@@ -169,6 +171,8 @@ def render_iss(cfg: InstallerConfig, version: str, stage: Path, output: Path,
               f'Name: "{{autodesktop}}\\{name}"; {launch}{icon_arg}; Tasks: desktopicon',
               f'Name: "{{commonstartup}}\\{name}"; {launch}{icon_arg}; Tasks: autostart',
               f'Name: "{{group}}\\{name} data folder"; Filename: "{data_dir}"',
+              *([f'Name: "{{group}}\\{name} User Manual"; Filename: "{{app}}\\app\\{MANUAL_FILE}"']
+                if cfg.manual is not None else []),
               f'Name: "{{group}}\\Uninstall {name}"; Filename: "{{uninstallexe}}"',
               "",
               "[Run]",
@@ -224,6 +228,14 @@ def bundle_tkinter(python_dir: Path, host_prefix: Path = Path(sys.base_prefix)):
                     ignore=shutil.ignore_patterns("__pycache__", "test*"))
     shutil.copytree(host_prefix / "tcl", python_dir / "tcl",
                     ignore=shutil.ignore_patterns("*.lib", "*.sh", "nmake"))
+
+
+def build_manual_for(cfg: InstallerConfig, project: Path, output: Path, version: str) -> Path:
+    """Generate the user manual described by ``cfg.manual``."""
+    _log(f"Generating user manual {output.name}")
+    return build_manual(project, output, name=cfg.name, version=version, publisher=cfg.publisher,
+                        config=cfg.manual or ManualConfig(), url=f"http://127.0.0.1:{cfg.port}/",
+                        data_dir=f"C:\\ProgramData\\{cfg.app_id}")
 
 
 def _run(cmd, **kw):
@@ -288,6 +300,8 @@ def build(config_path, output_dir="dist", version=None, cache_dir=None, python_z
         dest = data_dir / Path(rel).name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dest)
+    if cfg.manual is not None:
+        build_manual_for(cfg, project, files_dir / "app" / MANUAL_FILE, version)
     (files_dir / "launcher.py").write_text(templates.LAUNCHER.format(
         name=cfg.name, entry=Path(cfg.entry).as_posix(), app_id=cfg.app_id, port=str(cfg.port),
         host="0.0.0.0" if cfg.network == "lan" else "127.0.0.1"),

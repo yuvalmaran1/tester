@@ -76,8 +76,40 @@ pyvisa==1.14.1
 | `port` | `5050` | Web UI port |
 | `icon` | — | `.ico` for the installer and shortcuts |
 | `python_version` | build Python | Embedded CPython version; must have the same minor version as the Python running the build |
+| `manual` | — | Generate a PDF user manual; see [User manual](#user-manual) |
 
 Use `"lan"` only when other machines need the tester (an MES driving the REST API, remote viewing). Login is currently station-wide, so anyone who can reach the port acts as the logged-in operator.
+
+## User manual
+
+Add a `manual` section to `installer.json` to generate a PDF user manual with every build. It is installed next to the tester, gets a Start-menu shortcut, and is linked as **User manual** in the web UI's side bar (served at `/manual`).
+
+```jsonc
+"manual": {
+    "title": "Smart Sensor Board Tester - User Manual",          // optional
+    "duts": "duts.json",                                        // default
+    "station_config": "example_tester:SensorBoardStationConfig", // module:Class, optional
+    "chapters": ["manual/fixture-setup.md"],                    // optional
+    "logo": "assets/logo.png"                                   // optional, PNG/JPG
+}
+```
+
+The manual contains:
+
+1. A title page (name, version, publisher, date) and a table of contents; the PDF also has bookmarks.
+2. The framework's standard operator chapters: starting the tester, logging in, running a test, results and reports, what to do when the tester is not ready.
+3. The tester's own `chapters`, in order (e.g. fixture set-up, safety, daily checks).
+4. **Devices and test programs**, generated from `duts.json`: each DUT with its image, its programs (admin-only and retry noted), and every test suite with each test's limits, unit and flags (information only, stops the run on failure, retries).
+5. **Station settings**, generated from the `StationConfig` model: title, description, default and allowed values of every setting (secrets are not shown).
+6. Administration and troubleshooting chapters, including the data folder location.
+
+Write chapters in this markdown subset: `#`/`##`/`###` headings (each `#` starts a new page), paragraphs, `-` and `1.` lists, `**bold**`, `*italic*`, `` `code` ``, `> note` paragraphs, `|` tables and `![caption](image.png)` images (paths relative to the chapter file; PNG/JPG). Give `StationConfig` fields a `title` and `description` (`pydantic.Field`) so the settings table is readable.
+
+Build only the manual — for example to review it — with:
+
+```bash
+python -m tester.package manual installer.json --version 1.2.0 --output dist/user-manual.pdf
+```
 
 ## Building
 
