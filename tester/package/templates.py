@@ -14,6 +14,7 @@ os.environ.setdefault("TESTER_APP_DIR", str(APP))
 os.environ.setdefault("TESTER_DATA_DIR",
                       str(Path(os.environ.get("PROGRAMDATA", str(ROOT))) / {app_id!r}))
 os.environ.setdefault("TESTER_PORT", {port!r})
+os.environ.setdefault("TESTER_HOST", {host!r})
 Path(os.environ["TESTER_DATA_DIR"]).mkdir(parents=True, exist_ok=True)
 
 # Program files may be read-only; byte code was compiled at build time

@@ -40,12 +40,21 @@ def test_iss_escapes_values_and_is_stable_across_versions(tmp_path):
     v2 = render_iss(cfg, "1.1.0", tmp_path, tmp_path, None, has_data=False)
 
     assert 'AppName=Rig {{A} ""B""' in v1
-    assert "localport=5071" in v1
+    assert "localport" not in v1  # default network: local, no firewall rule
     assert "onlyifdoesntexist uninsneveruninstall" in v1 and "onlyifdoesntexist" not in v2
     app_id_line = [line for line in v1.splitlines() if line.startswith("AppId=")]
     assert app_id_line == [line for line in v2.splitlines() if line.startswith("AppId=")]
     # literal braces in the PowerShell uninstall command must be escaped for Inno Setup
     assert "Where-Object {{ $_.Path" in v1
+
+
+def test_lan_network_adds_firewall_rule_and_local_only_removes_it(tmp_path):
+    lan = render_iss(_cfg(network="lan", port=5071), "1.0.0", tmp_path, tmp_path, None, False)
+    local = render_iss(_cfg(port=5071), "1.0.0", tmp_path, tmp_path, None, False)
+
+    assert "firewall add rule" in lan and "localport=5071" in lan
+    assert "firewall add rule" not in local
+    assert "firewall delete rule" in local  # cleans up a rule from an earlier 'lan' install
 
 
 @pytest.mark.parametrize("alive,error,code,body,expected", [

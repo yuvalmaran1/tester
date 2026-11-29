@@ -9,7 +9,7 @@ from time import sleep
 from .TestLogger import TestLogger
 from logging import StreamHandler
 
-DEFAULT_PORT = 5050  # override with the TESTER_PORT environment variable
+DEFAULT_PORT = 5050  # override with the TESTER_PORT environment variable; TESTER_HOST sets the listen address
 
 DUT_IMAGE_PATH = pathlib.Path(__file__).parent.resolve().joinpath('Assets').joinpath('dut.png')
 FRONTEND_BUILD_PATH = pathlib.Path(__file__).parent.joinpath('frontend')
@@ -144,7 +144,7 @@ class TesterIf:
             raise ValueError("ssl_cert_file and ssl_key_file must be configured together")
 
         run_options = {
-            'host': '0.0.0.0',
+            'host': os.environ.get('TESTER_HOST', '0.0.0.0'),
             'port': int(os.environ.get('TESTER_PORT', DEFAULT_PORT)),
             'use_reloader': False,
             'allow_unsafe_werkzeug': True,

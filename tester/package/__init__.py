@@ -28,7 +28,7 @@ import urllib.request
 import uuid
 import zipfile
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 import pyjson5 as json
 from pydantic import BaseModel, ConfigDict, Field
@@ -58,6 +58,9 @@ class InstallerConfig(BaseModel):
     data_files: List[str] = Field(default_factory=list,
                                   description="Files copied to the data folder on first install only (e.g. a default station.json)")
     port: int = Field(5050, ge=1, le=65535, description="Web UI port (sets TESTER_PORT)")
+    network: Literal["local", "lan"] = Field(
+        "local", description="'local': only this PC can reach the tester (127.0.0.1, no firewall rule); "
+                             "'lan': other machines can reach the UI/REST API (0.0.0.0 + firewall rule)")
     icon: Optional[str] = Field(None, description=".ico file for the installer and shortcuts")
     python_version: Optional[str] = Field(None, description="Embedded CPython version; defaults to the build Python's version")
 
@@ -169,10 +172,12 @@ def render_iss(cfg: InstallerConfig, version: str, stage: Path, output: Path,
               f'Name: "{{group}}\\Uninstall {name}"; Filename: "{{uninstallexe}}"',
               "",
               "[Run]",
-              f'Filename: "{{sys}}\\netsh.exe"; Parameters: "{firewall("delete")}"; Flags: runhidden',
-              f'Filename: "{{sys}}\\netsh.exe"; Parameters: "{firewall("add")} dir=in action=allow '
-              f'protocol=TCP localport={cfg.port}"; Flags: runhidden; StatusMsg: "Adding firewall rule..."',
-              f'{launch}; Description: "Start {name}"; Flags: postinstall nowait skipifsilent runasoriginaluser',
+              # Always remove the rule first: also cleans up after switching from 'lan' to 'local'
+              f'Filename: "{{sys}}\\netsh.exe"; Parameters: "{firewall("delete")}"; Flags: runhidden']
+    if cfg.network == "lan":
+        lines.append(f'Filename: "{{sys}}\\netsh.exe"; Parameters: "{firewall("add")} dir=in action=allow '
+                     f'protocol=TCP localport={cfg.port}"; Flags: runhidden; StatusMsg: "Adding firewall rule..."')
+    lines += [f'{launch}; Description: "Start {name}"; Flags: postinstall nowait skipifsilent runasoriginaluser',
               "",
               "[UninstallRun]",
               # Stop a running instance (it holds the bundled Python open)
@@ -284,7 +289,8 @@ def build(config_path, output_dir="dist", version=None, cache_dir=None, python_z
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dest)
     (files_dir / "launcher.py").write_text(templates.LAUNCHER.format(
-        name=cfg.name, entry=Path(cfg.entry).as_posix(), app_id=cfg.app_id, port=str(cfg.port)),
+        name=cfg.name, entry=Path(cfg.entry).as_posix(), app_id=cfg.app_id, port=str(cfg.port),
+        host="0.0.0.0" if cfg.network == "lan" else "127.0.0.1"),
         encoding="utf-8")
 
     # 4. Byte-compile with the embedded interpreter, then start the bundled tester once

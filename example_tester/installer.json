@@ -11,5 +11,8 @@
     // Copied to C:\ProgramData\SmartSensorBoardTester on first install only.
     // Leave this out to have the station configured from the setup screen instead.
     "data_files": ["station.json"],
+    // "local": only this PC can open the UI (no firewall rule).
+    // "lan": other machines can reach the UI / REST API (adds a firewall rule).
+    "network": "local",
     "port": 5050
 }

@@ -257,7 +257,7 @@ def main(entry, name: str, app_id: str, argv=None) -> int:
     data_dir = _data_dir()
     log_path = data_dir / "logs" / f"{app_id}.log"
     redirect_output(log_path)
-    url = f"http://localhost:{_port()}/"
+    url = f"http://127.0.0.1:{_port()}/"
     try:
         lock = InstanceLock(data_dir / f"{app_id}.lock")
     except OSError:
