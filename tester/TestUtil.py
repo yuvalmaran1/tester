@@ -45,7 +45,9 @@ class TestDialog(metaclass=Singleton):
         self.markdown_images = {}
         self.responses = [TestDialog.Response.Ok]
         self.schema = {"type": "object", "properties": {}}
+        self.uischema = None
         self.defaults = {}
+        self.image_max_width = 100
         self.timeout = 30
         self.response = None
         self.response_data = None
@@ -78,7 +80,7 @@ class TestDialog(metaclass=Singleton):
         return markdown, images
 
     def _open(self, title, text, markdown_file, schema, defaults, timeout, responses,
-              close_on_response):
+              close_on_response, uischema, image_max_width):
         markdown, markdown_images = self._load_markdown(markdown_file)
         with self._lock:
             self.title = title
@@ -87,7 +89,9 @@ class TestDialog(metaclass=Singleton):
             self.markdown_images = markdown_images
             self.responses = list(responses)
             self.schema = schema
+            self.uischema = uischema
             self.defaults = defaults
+            self.image_max_width = max(1, min(100, int(image_max_width)))
             self.timeout = timeout
             self.response = None
             self.response_data = None
@@ -114,7 +118,8 @@ class TestDialog(metaclass=Singleton):
             self._response_event.set()
 
     def display(self, title: str = '', text: str = '', schema: dict = None,
-                defaults=None, timeout=30, responses=None, markdown_file=None) -> dict:
+                defaults=None, timeout=30, responses=None, markdown_file=None,
+                uischema: dict = None, image_max_width: int = 100) -> dict:
         """Display a dialog and block until the operator responds or it times out."""
         self._open(
             title,
@@ -125,6 +130,8 @@ class TestDialog(metaclass=Singleton):
             timeout,
             [TestDialog.Response.Ok] if responses is None else responses,
             close_on_response=True,
+            uischema=uischema,
+            image_max_width=image_max_width,
         )
         self._response_event.wait(None if self.timeout == 0 else self.timeout)
         TestLogger().debug(f'dialog closed. response: "{self.response}". data: {self.response_data}')
@@ -133,7 +140,8 @@ class TestDialog(metaclass=Singleton):
         return self.response
 
     def display_non_blocking(self, title: str = '', text: str = '', schema: dict = None,
-                             defaults=None, timeout=0, responses=None, markdown_file=None):
+                             defaults=None, timeout=0, responses=None, markdown_file=None,
+                             uischema: dict = None, image_max_width: int = 100):
         """Display an interactive dialog and return immediately.
 
         Submitted responses leave the dialog open. Call ``wait_for_response`` or
@@ -149,6 +157,8 @@ class TestDialog(metaclass=Singleton):
             timeout,
             [TestDialog.Response.Ok] if responses is None else responses,
             close_on_response=False,
+            uischema=uischema,
+            image_max_width=image_max_width,
         )
         return self
 
@@ -163,7 +173,8 @@ class TestDialog(metaclass=Singleton):
             return response
 
     def update(self, *, title=None, text=None, markdown_file=None, schema=None,
-               defaults=None, responses=None, progress=None):
+               uischema=None, defaults=None, responses=None, progress=None,
+               image_max_width=None):
         """Update visible dialog content without closing or reopening it."""
         markdown = markdown_images = None
         if markdown_file is not None:
@@ -178,12 +189,16 @@ class TestDialog(metaclass=Singleton):
                 self.markdown_images = markdown_images
             if schema is not None:
                 self.schema = schema
+            if uischema is not None:
+                self.uischema = uischema
             if defaults is not None:
                 self.defaults = defaults
             if responses is not None:
                 self.responses = list(responses)
             if progress is not None:
                 self.progress = max(0, min(100, progress))
+            if image_max_width is not None:
+                self.image_max_width = max(1, min(100, int(image_max_width)))
 
     def encode(self):
         with self._lock:
@@ -201,7 +216,9 @@ class TestDialog(metaclass=Singleton):
                 "markdown_images": self.markdown_images,
                 "responses": [r.name for r in self.responses],
                 "schema": self.schema,
+                "uischema": self.uischema,
                 "defaults": self.defaults,
+                "image_max_width": self.image_max_width,
                 "timeout": self.timeout,
                 "progress": progress,
             }

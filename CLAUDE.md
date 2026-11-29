@@ -54,7 +54,7 @@ npm run lint         # ESLint
 
 ### Releases
 
-Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`: it rebuilds the frontend, builds the wheel/sdist with `TESTER_VERSION` taken from the tag (read by `setup.py`), runs the tests, and attaches `dist/*` to a GitHub Release.
+Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`: it builds the wheel/sdist with `TESTER_VERSION` taken from the tag (read by `setup.py`), runs the tests, and attaches `dist/*` to a GitHub Release. CI does **not** build the frontend — the committed `tester/frontend/` output is packaged as-is, so always rebuild and commit it locally after frontend changes.
 
 ## Architecture
 

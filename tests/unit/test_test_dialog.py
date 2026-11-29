@@ -63,6 +63,27 @@ def test_dialog_encodes_markdown_file_and_local_images(tmp_path):
     dialog.close()
 
 
+def test_dialog_encodes_ui_schema_and_image_width():
+    uischema = {
+        "type": "HorizontalLayout",
+        "elements": [{"type": "Control", "scope": "#/properties/connected"}],
+    }
+    dialog = Dialog().display_non_blocking(
+        schema={
+            "type": "object",
+            "properties": {"connected": {"type": "boolean"}},
+        },
+        uischema=uischema,
+        image_max_width=82,
+    )
+
+    state = dialog.encode()
+
+    assert state["uischema"] == uischema
+    assert state["image_max_width"] == 82
+    dialog.close()
+
+
 def test_non_blocking_dialog_can_update_markdown_file(tmp_path):
     markdown = tmp_path / "complete.md"
     markdown.write_text("## Programming complete", encoding="utf-8")
