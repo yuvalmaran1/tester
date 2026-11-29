@@ -76,7 +76,7 @@ pip install -e .
 
 ### Publishing a release
 
-Push a version tag; the `Release` workflow builds the wheel/sdist with the tag's version, runs the tests and attaches the files to a GitHub Release. CI does not build the frontend, so run `npm run build` in `tester-frontend/` and commit `tester/frontend/` before tagging:
+Push a version tag; the `Release` workflow builds the wheel/sdist with the tag's version, runs the tests, attaches the files to a GitHub Release, and also attaches the example tester's Windows installer (see [Windows Installer](doc/installer.md)). CI does not build the frontend, so run `npm run build` in `tester-frontend/` and commit `tester/frontend/` before tagging:
 
 ```bash
 git tag v1.2.0
@@ -170,5 +170,6 @@ Open `http://localhost:5050` — select the DUT, select the program, press **Run
 | [Utilities](doc/utilities.md) | Dialogs, file attachments, comments, logging |
 | [User Interface](doc/ui.md) | Dashboard, run history, and test query views |
 | [Reports](doc/reports.md) | Generating HTML reports and what they contain |
+| [Windows Installer](doc/installer.md) | Packaging a tester as an offline installer with a launcher window; release workflow |
 | [Architecture](doc/architecture.md) | Class hierarchy, state management, database, frontend |
 | [Database Setup](doc/DATABASE_SETUP.md) | SQLite and PostgreSQL/Supabase configuration |

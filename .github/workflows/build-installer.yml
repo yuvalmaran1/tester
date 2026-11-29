@@ -1,0 +1,124 @@
+name: Build installer
+
+# Reusable workflow: builds a tester's offline Windows installer with
+# `python -m tester.package` and (optionally) attaches it to the GitHub Release.
+#
+# Usage from a tester repository's release workflow:
+#
+#   jobs:
+#     installer:
+#       uses: yuvalmaran1/tester/.github/workflows/build-installer.yml@v1.0.3
+#       with:
+#         installer-config: installer.json
+#         release: true
+#
+# The tester's requirements file (named in installer.json) must include the `tester`
+# framework; that version is used both to build and inside the installer.
+
+on:
+    workflow_call:
+        inputs:
+            installer-config:
+                description: Path to installer.json in the calling repository
+                type: string
+                default: installer.json
+            python-version:
+                description: Python version to bundle (minor version, e.g. "3.13")
+                type: string
+                default: "3.13"
+            version:
+                description: Installer version (default - the tag without a leading "v", else 0.0.0-dev.<run>)
+                type: string
+                default: ""
+            release:
+                description: Attach the installer to the GitHub Release of the pushed tag (needs contents write)
+                type: boolean
+                default: false
+        outputs:
+            version:
+                description: Version the installer was built with
+                value: ${{ jobs.build.outputs.version }}
+    workflow_dispatch:
+        inputs:
+            installer-config:
+                description: Path to installer.json
+                type: string
+                default: example_tester/installer.json
+            python-version:
+                description: Python version to bundle
+                type: string
+                default: "3.13"
+            version:
+                description: Installer version
+                type: string
+                default: ""
+
+jobs:
+    build:
+        name: Build Windows installer
+        runs-on: windows-latest
+        outputs:
+            version: ${{ steps.version.outputs.value }}
+        env:
+            INSTALLER_CONFIG: ${{ inputs.installer-config }}
+            INPUT_VERSION: ${{ inputs.version }}
+
+        steps:
+            - uses: actions/checkout@v4
+
+            - name: Set up Python
+              uses: actions/setup-python@v5
+              with:
+                  python-version: ${{ inputs.python-version }}
+
+            - name: Install Inno Setup
+              shell: pwsh
+              run: |
+                  $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
+                      Where-Object { Test-Path $_ } | Select-Object -First 1
+                  if (-not $iscc) {
+                      choco install innosetup -y --no-progress
+                      $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+                  }
+                  "ISCC=$iscc" >> $env:GITHUB_ENV
+
+            - name: Install the tester's requirements
+              shell: pwsh
+              run: |
+                  python -m pip install --upgrade pip pyjson5
+                  $cfg = Resolve-Path $env:INSTALLER_CONFIG
+                  $req = python -c "import pyjson5, sys; print(pyjson5.load(open(sys.argv[1], encoding='utf-8')).get('requirements') or '')" $cfg
+                  if ($req) {
+                      Push-Location (Split-Path $cfg)
+                      python -m pip install -r $req
+                      Pop-Location
+                  }
+                  python -c "import tester.package" 
+                  if ($LASTEXITCODE -ne 0) { throw "The 'tester' framework must be listed in the tester's requirements file" }
+
+            - name: Determine version
+              id: version
+              shell: pwsh
+              run: |
+                  $v = $env:INPUT_VERSION
+                  if (-not $v -and $env:GITHUB_REF_TYPE -eq "tag") { $v = $env:GITHUB_REF_NAME -replace '^v', '' }
+                  if (-not $v) { $v = "0.0.0-dev.$env:GITHUB_RUN_NUMBER" }
+                  "value=$v" >> $env:GITHUB_OUTPUT
+
+            - name: Build installer
+              shell: pwsh
+              run: python -m tester.package build $env:INSTALLER_CONFIG --version "${{ steps.version.outputs.value }}" --output dist --iscc $env:ISCC
+
+            - name: Upload installer
+              uses: actions/upload-artifact@v4
+              with:
+                  name: installer-${{ steps.version.outputs.value }}
+                  path: dist/*-setup.exe
+                  if-no-files-found: error
+
+            - name: Attach installer to release
+              if: inputs.release && github.ref_type == 'tag'
+              shell: pwsh
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: gh release upload $env:GITHUB_REF_NAME (Get-ChildItem dist\*-setup.exe).FullName --clobber

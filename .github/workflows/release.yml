@@ -41,3 +41,11 @@ jobs:
               env:
                   GH_TOKEN: ${{ github.token }}
               run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes
+
+    example-installer:
+        name: Example tester installer
+        needs: release
+        uses: ./.github/workflows/build-installer.yml
+        with:
+            installer-config: example_tester/installer.json
+            release: true

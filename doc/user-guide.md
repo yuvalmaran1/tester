@@ -114,6 +114,8 @@ The framework does not enforce the type — it passes whatever `_init()` returns
 | `station_config_class` | no | Pydantic `StationConfig` subclass to validate the file |
 | `debug_reload` | no | `True` reloads test modules each run — useful during development |
 
+Use `tester.paths.app_path()` for files shipped with the tester (`duts.json`, assets) and `data_path()` for files it writes (`station.json`, database, logs). From source both point to the script's folder; an installed tester keeps data in `C:\ProgramData\<app_id>` — see [Windows Installer](installer.md).
+
 ---
 
 ## 3. Station Configuration
