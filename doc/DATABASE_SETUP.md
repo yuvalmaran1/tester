@@ -153,6 +153,15 @@ No setup required. The database file will be created automatically if it doesn't
 3. Copy the connection string
 4. Use it in your configuration
 
+## Multiple Stations Sharing One Database
+
+Several test stations can write to the same **PostgreSQL** database. Every run records the station's `station_id` (from `station.json`, defaulting to the computer's hostname), its hostname and software versions, so the Runs and Tests pages can filter by station.
+
+- Give each station a unique `station_id` in `station.json` (or in **Admin → Station Settings**).
+- Don't share a **SQLite** file between stations (e.g. on a network drive) — SQLite is not safe for concurrent writers over a network share.
+- Operator accounts live in the same database, so they are shared by all stations. **Admin → Clear database** deletes the runs of *all* stations.
+- Stations can be upgraded one at a time: the first station running a newer framework version adds any new columns automatically, and stations on older versions keep working with the extra columns.
+
 ## Migration from SQLite to PostgreSQL
 
 If you have existing SQLite data that you want to migrate to PostgreSQL:

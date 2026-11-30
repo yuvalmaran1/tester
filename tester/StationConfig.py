@@ -40,10 +40,17 @@ class StationConfig(BaseModel):
 
     ``ui_theme`` controls the web UI's initial light/dark mode for every
     station. Operators can still switch modes from the sidebar.
+
+    ``station_id`` identifies the station in the database and reports; it
+    defaults to the computer's hostname when left blank.
     """
 
     model_config = ConfigDict(extra='ignore')
 
+    station_id: str = Field(
+        '', title='Station ID',
+        description='Unique name of this test station, recorded with every run. '
+                    'Leave blank to use the computer name.')
     ui_theme: Literal['light', 'dark'] = Field(
         'light', title='UI theme', description='Initial light/dark mode of the web UI')
 

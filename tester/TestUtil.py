@@ -24,6 +24,46 @@ class TestAttachment(metaclass=Singleton):
     def attach_buffer(self, data, file_name: str):
         self.run.append_attachment_buffer(data, file_name)
 
+class RunMetadata(metaclass=Singleton):
+    """Free-form key/value data stored with each run (DB + reports).
+
+    Values set while no run is active (e.g. instrument serial numbers or calibration
+    due dates in ``_init()``) are recorded with every following run. Values set
+    while a run is executing (e.g. from ``_execute()``) apply to that run only.
+    Values must be JSON-serializable; anything else is stored as ``str(value)``.
+    """
+
+    def __init__(self):
+        self._lock = RLock()
+        self._station = {}
+        self.run = None
+
+    def set_run(self, run):
+        with self._lock:
+            self.run = run
+            if run is not None:
+                run.metadata = {**self._station, **run.metadata}
+
+    def set(self, key: str, value):
+        with self._lock:
+            target = self.run.metadata if self.run is not None else self._station
+            target[str(key)] = value
+
+    def update(self, values: dict):
+        for key, value in values.items():
+            self.set(key, value)
+
+    def get(self, key: str, default=None):
+        with self._lock:
+            if self.run is not None and key in self.run.metadata:
+                return self.run.metadata[key]
+            return self._station.get(key, default)
+
+    def clear_station(self):
+        """Drop station-level values (called before ``_init()`` re-runs)."""
+        with self._lock:
+            self._station = {}
+
 class TestDialog(metaclass=Singleton):
 
     _MARKDOWN_IMAGE = re.compile(r'!\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))')

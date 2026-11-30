@@ -55,7 +55,7 @@ The HTTP API exposes `/get_report_pdf` for the latest run and `/generate_report_
 
 The report header shows:
 - Framework name and the tester application version
-- Framework (library) version
+- Framework (library) version recorded when the run executed
 - Date and time the report was generated
 
 ### Summary statistics
@@ -74,11 +74,19 @@ DUT name, description, product ID, and the DUT image (embedded as base64; falls 
 
 ### Test Program
 
-Program name, description, start time, and duration. If the operator modified skip states before running, a **Modified** badge appears next to the program name.
+Program name, description, start time, and duration. If the operator modified skip states before running, a **Modified** badge appears next to the program name. If the run stopped early, a **Stopped** row shows the reason (operator Stop with the operator's name, a test raising `AbortRunException`, an `abortonfailure` test failing, or an unhandled exception).
+
+### Test Station
+
+Station ID, hostname, tester application version, framework version, Python version and operating system of the station that executed the run.
 
 ### Program Attributes
 
 If the program has `attr` values, they are shown in a two-column table (Attribute / Value). These represent the parameter values that were active during the run (e.g. firmware version under test).
+
+### Run Metadata
+
+Key/value data recorded with `RunMetadata` (e.g. instrument serial numbers and calibration dates) — see [Run Metadata](utilities.md#run-metadata). Omitted when empty.
 
 ### Detailed Test Results
 

@@ -29,6 +29,14 @@ class TestRun:
         self.serial_number = ''       # unit serial number entered before the run
         self.config_hash = ''         # SHA-256 of duts.json at run time
         self.station_config_hash = '' # SHA-256 of station.json at run time
+        self.station_id = ''          # station.json station_id, or the hostname when unset
+        self.hostname = ''
+        self.framework_version = ''   # installed version of the tester package
+        self.python_version = ''
+        self.os = ''
+        self.metadata = {}            # free-form, JSON-serializable data recorded via RunMetadata
+        self.abort_reason = ''        # why the run stopped early ('' when it ran to completion)
+        self.aborted_by = ''          # operator who pressed Stop
 
     def start(self):
         self.start_date = datetime.now(tz=None)
@@ -113,5 +121,9 @@ class TestRun:
         run.serial_number = d.get('serial_number', '')
         run.config_hash = d.get('config_hash', '')
         run.station_config_hash = d.get('station_config_hash', '') or ''
+        for key in ('station_id', 'hostname', 'framework_version', 'python_version', 'os',
+                    'abort_reason', 'aborted_by'):
+            setattr(run, key, d.get(key) or '')
+        run.metadata = d.get('metadata') or {}
 
         return run

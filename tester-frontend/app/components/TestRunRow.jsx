@@ -29,6 +29,10 @@ export default function TestRunRow({ row }) {
     const runId = _.get(row, 'run_id', '0');
     const sn = _.get(row, 'serial_number', '') || '';
     const op = _.get(row, 'operator', '') || '';
+    const station = _.get(row, 'station_id', '') || '';
+    const abortReason = _.get(row, 'abort_reason', '') || '';
+    const abortedBy = _.get(row, 'aborted_by', '') || '';
+    const stopTitle = abortReason ? abortReason + (abortedBy ? ` (${abortedBy})` : '') : undefined;
 
     return (
         <TableRow sx={{
@@ -94,6 +98,11 @@ export default function TestRunRow({ row }) {
                 {op || '—'}
             </TableCell>
 
+            {/* Station */}
+            <TableCell sx={{ fontSize: '0.8rem', color: station ? 'var(--text-secondary)' : 'var(--border)' }}>
+                {station || '—'}
+            </TableCell>
+
             {/* Start date */}
             <TableCell align="center" sx={{ fontFamily: 'monospace', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                 {_.get(row, 'start_date', '')}
@@ -106,7 +115,7 @@ export default function TestRunRow({ row }) {
 
             {/* Result */}
             <TableCell align="center" sx={{ width: 96 }}>
-                <span className="badge" style={{ backgroundColor: meta.bg, color: meta.color, border: `1px solid ${meta.border}` }}>
+                <span className="badge" title={stopTitle} style={{ backgroundColor: meta.bg, color: meta.color, border: `1px solid ${meta.border}` }}>
                     {result}
                 </span>
             </TableCell>

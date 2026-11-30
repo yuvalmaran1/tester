@@ -186,6 +186,51 @@ class ConfigDumpTest(PassFailTestCase):
 
 ---
 
+## Run Metadata
+
+`RunMetadata` is a singleton for small key/value facts that should be stored with the run in the database and shown in the report's **Run Metadata** table — e.g. instrument serial numbers, calibration due dates, fixture IDs or firmware versions read from the DUT.
+
+```python
+from tester.TestUtil import RunMetadata
+
+class MyTester(Tester):
+    def _init(self, station_config):
+        dmm = Dmm(station_config.dmm_address)
+        # Set outside a run → recorded with every following run
+        RunMetadata().update({
+            "dmm": dmm.identify(),
+            "dmm_cal_due": dmm.calibration_due(),
+        })
+        return {"dmm": dmm}
+
+class ReadFixtureId(StringTestCase):
+    def _execute(self, config, assets, run_data) -> str:
+        fixture_id = assets["fixture"].read_id()
+        # Set during a run → recorded with this run only
+        RunMetadata().set("fixture_id", fixture_id)
+        return fixture_id
+```
+
+### Notes
+
+- Station-level values are cleared before `_init()` runs again (station settings saved, *Retry initialization*), so `_init()` should set them each time.
+- Values should be JSON-serializable (strings, numbers, lists, dicts); anything else is stored as `str(value)`.
+- `RunMetadata().get(key)` returns the current value (run-level first, then station-level).
+
+---
+
+## Aborting a Run from a Test
+
+Raise `AbortRunException` to stop the run (remaining tests are skipped, cleanups still run). The message is stored as the test's comment and as the run's stop reason (`Aborted by test '<name>': <message>`):
+
+```python
+from tester.TestUtil import AbortRunException
+
+raise AbortRunException("fixture lid open")
+```
+
+---
+
 ## Comments
 
 Any test case can attach a text comment to its result. Comments appear in the results table and in reports.

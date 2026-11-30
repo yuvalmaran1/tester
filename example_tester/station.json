@@ -3,6 +3,7 @@
     // Station-specific configuration for the Smart Sensor Board tester.
     // Copy this file to each test station and update the values for that station.
     // The SensorBoardStationConfig Pydantic model validates these fields on startup.
+    "station_id": "", // Unique station name stored with every run; blank = computer name
     "psu_address": "192.168.1.10", // PSU SCPI-over-LAN address
     "dmm_address": "192.168.1.11", // DMM SCPI-over-LAN address
     "dut_port": "COM3", // DUT serial / test-jig port

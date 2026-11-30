@@ -12,9 +12,9 @@ class PostgreSQLDatabase(DatabaseInterface):
     """PostgreSQL database implementation with connection pooling."""
 
     RUNS_TABLE = "runs"
-    RUNS_COLS_DEF = "run_id SERIAL PRIMARY KEY, tester TEXT, tester_ver TEXT, dut TEXT, dut_desc TEXT, dut_product_id TEXT, dut_image TEXT, program TEXT, program_desc TEXT, start_date TEXT, end_date TEXT, result TEXT, log TEXT, attachment BYTEA, program_modified BOOLEAN, program_attr TEXT, operator TEXT, serial_number TEXT, config_hash TEXT, station_config_hash TEXT"
-    RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash"
-    RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number"
+    RUNS_COLS_DEF = "run_id SERIAL PRIMARY KEY, tester TEXT, tester_ver TEXT, dut TEXT, dut_desc TEXT, dut_product_id TEXT, dut_image TEXT, program TEXT, program_desc TEXT, start_date TEXT, end_date TEXT, result TEXT, log TEXT, attachment BYTEA, program_modified BOOLEAN, program_attr TEXT, operator TEXT, serial_number TEXT, config_hash TEXT, station_config_hash TEXT, station_id TEXT, hostname TEXT, framework_version TEXT, python_version TEXT, os TEXT, metadata TEXT, abort_reason TEXT, aborted_by TEXT"
+    RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by"
+    RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number, station_id, abort_reason, aborted_by"
     RESULT_TABLE = "results"
     RESULT_COLS_DEF = "result_id SERIAL PRIMARY KEY, run_id INTEGER, date TEXT, suite TEXT, name TEXT, tolerance TEXT, value TEXT, unit TEXT, result TEXT, comment TEXT, infoonly INTEGER, skip INTEGER, attr TEXT, result_type TEXT, role TEXT"
     RESULT_COLS = "run_id, date, suite, name, tolerance, value, unit, result, comment, infoonly, skip, attr, result_type, role"
@@ -123,6 +123,10 @@ class PostgreSQLDatabase(DatabaseInterface):
                 if not col_exists(self.RUNS_TABLE, 'station_config_hash'):
                     cursor.execute(f'ALTER TABLE {self.RUNS_TABLE} ADD COLUMN station_config_hash TEXT')
                     print("Added station_config_hash column to existing PostgreSQL database")
+                for col in self.RUN_TRACE_COLS:
+                    if not col_exists(self.RUNS_TABLE, col):
+                        cursor.execute(f'ALTER TABLE {self.RUNS_TABLE} ADD COLUMN {col} TEXT')
+                        print(f"Added {col} column to existing PostgreSQL database")
 
                 conn.commit()
         finally:
@@ -138,8 +142,10 @@ class PostgreSQLDatabase(DatabaseInterface):
                            run.end_date, str(run.result), json.dumps(run.log), run.attachment.getvalue(),
                            getattr(run, 'program_modified', False), json.dumps(getattr(run, 'program_attr', {})),
                            getattr(run, 'operator', ''), getattr(run, 'serial_number', ''),
-                           getattr(run, 'config_hash', ''), getattr(run, 'station_config_hash', ''))
-                cursor.execute(f'INSERT INTO {self.RUNS_TABLE}({self.RUNS_COLS}) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING run_id', entities)
+                           getattr(run, 'config_hash', ''), getattr(run, 'station_config_hash', '')) \
+                    + self._run_trace_values(run)
+                placeholders = ','.join(['%s'] * len(entities))
+                cursor.execute(f'INSERT INTO {self.RUNS_TABLE}({self.RUNS_COLS}) VALUES({placeholders}) RETURNING run_id', entities)
                 run_id = cursor.fetchone()[0]
                 conn.commit()
                 return run_id
@@ -151,9 +157,11 @@ class PostgreSQLDatabase(DatabaseInterface):
         conn = self._get_connection()
         try:
             with conn.cursor() as cursor:
-                cursor.execute(f'UPDATE {self.RUNS_TABLE} SET end_date = %s, result = %s, log = %s, attachment = %s, program_modified = %s WHERE run_id = %s',
+                end_cols = ''.join(f', {c} = %s' for c in self.RUN_END_TRACE_COLS)
+                cursor.execute(f'UPDATE {self.RUNS_TABLE} SET end_date = %s, result = %s, log = %s, attachment = %s, program_modified = %s{end_cols} WHERE run_id = %s',
                               (run.end_date, str(run.result), json.dumps(run.log), run.attachment.getvalue(),
-                               getattr(run, 'program_modified', False), run.run_id))
+                               getattr(run, 'program_modified', False),
+                               *self._run_trace_values(run, self.RUN_END_TRACE_COLS), run.run_id))
                 conn.commit()
         finally:
             self._return_connection(conn)
@@ -193,6 +201,7 @@ class PostgreSQLDatabase(DatabaseInterface):
                     run_dict['log'] = []
 
                 run_dict['program_modified'] = bool(run_dict.get('program_modified', False))
+                self._parse_run_metadata(run_dict)
 
                 try:
                     run_dict['program_attr'] = json.loads(run_dict.get('program_attr', '{}'))
@@ -264,6 +273,17 @@ class PostgreSQLDatabase(DatabaseInterface):
         finally:
             self._return_connection(conn)
 
+    def get_available_stations(self) -> list:
+        """Get list of all unique station IDs."""
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(f"SELECT DISTINCT station_id FROM {self.RUNS_TABLE} "
+                               f"WHERE station_id IS NOT NULL AND station_id != '' ORDER BY station_id")
+                return [row[0] for row in cursor.fetchall()]
+        finally:
+            self._return_connection(conn)
+
     def query_test_results(self, query_params: dict) -> list:
         """Query test results with filters."""
         conn = self._get_connection()
@@ -271,7 +291,7 @@ class PostgreSQLDatabase(DatabaseInterface):
             with conn.cursor() as cursor:
                 # Build the query - join results with runs to get DUT and program info
                 query = f'''
-                    SELECT res.run_id, res.date, res.suite, res.name, res.tolerance, res.value, res.unit, res.result, res.comment, res.infoonly, res.skip, res.attr, res.result_type, res.role, r.dut, r.program
+                    SELECT res.run_id, res.date, res.suite, res.name, res.tolerance, res.value, res.unit, res.result, res.comment, res.infoonly, res.skip, res.attr, res.result_type, res.role, r.dut, r.program, r.station_id
                     FROM {self.RESULT_TABLE} res
                     JOIN {self.RUNS_TABLE} r ON res.run_id = r.run_id
                     WHERE 1=1
@@ -300,6 +320,7 @@ class PostgreSQLDatabase(DatabaseInterface):
                     # Extract DUT and program from the additional columns
                     dut = r[len(result_keys)]      # DUT is the next column after result columns
                     program = r[len(result_keys) + 1]  # Program is the column after DUT
+                    station = r[len(result_keys) + 2]
 
                     # Reconstruct TestResult object
                     try:
@@ -308,6 +329,7 @@ class PostgreSQLDatabase(DatabaseInterface):
                         # Add DUT, program, and run_id info to the result
                         test_result_dict['DUT'] = dut
                         test_result_dict['Program'] = program
+                        test_result_dict['Station'] = station or ''
                         test_result_dict['run_id'] = result_dict['run_id']
                         results_list.append(test_result_dict)
                     except Exception as e:

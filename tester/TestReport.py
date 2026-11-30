@@ -8,6 +8,7 @@ import pathlib
 from datetime import timedelta
 import tempfile
 import base64
+from html import escape as html_escape
 import io
 import json
 import math
@@ -335,7 +336,20 @@ class TestReport:
         details = Table([[dut_panel, "", program_panel]], colWidths=[121 * mm, 4 * mm, 121 * mm],
                         style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
 
-        story = [header, Spacer(1, 4 * mm), stats, Spacer(1, 4 * mm), details]
+        fw_ver = getattr(self.run, "framework_version", "") or "-"
+        station_panel = info_panel("Test Station", self._station_rows(self.run.tester_ver or "-", fw_ver))
+        abort_reason = getattr(self.run, "abort_reason", "")
+        stopped_panel = ""
+        if abort_reason:
+            stopped_panel = info_panel("Run Stopped", [
+                ("Reason", abort_reason),
+                ("Stopped By", getattr(self.run, "aborted_by", "") or "-"),
+            ])
+        station_row = Table([[station_panel, "", stopped_panel]], colWidths=[121 * mm, 4 * mm, 121 * mm],
+                            style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
+
+        story = [header, Spacer(1, 4 * mm), stats, Spacer(1, 4 * mm), details,
+                 Spacer(1, 4 * mm), station_row]
 
         if self.run.program_attr:
             story.append(Paragraph("Program Attributes", heading_style))
@@ -344,6 +358,16 @@ class TestReport:
             attr_table = Table(attr_rows, colWidths=[60 * mm, 186 * mm], repeatRows=1)
             attr_table.setStyle(self._pdf_table_style())
             story.append(attr_table)
+
+        metadata = getattr(self.run, "metadata", None)
+        if metadata:
+            story.append(Paragraph("Run Metadata", heading_style))
+            meta_rows = [[paragraph("Key", table_header_style), paragraph("Value", table_header_style)]]
+            meta_rows.extend([paragraph(key), paragraph(self._metadata_value_str(value))]
+                             for key, value in metadata.items())
+            meta_table = Table(meta_rows, colWidths=[60 * mm, 186 * mm], repeatRows=1)
+            meta_table.setStyle(self._pdf_table_style())
+            story.append(meta_table)
 
         story.append(Paragraph("Detailed Test Results", heading_style))
         result_rows = [[paragraph(value, table_header_style) for value in (
@@ -789,6 +813,57 @@ class TestReport:
             '</table></div></div>'
         )
 
+    def _generate_stopped_html(self):
+        reason = getattr(self.run, 'abort_reason', '')
+        if not reason:
+            return ''
+        by = getattr(self.run, 'aborted_by', '')
+        text = html_escape(reason + (f' ({by})' if by else ''))
+        return (f'<div class="info-item"><span class="info-label">Stopped</span>'
+                f'<span class="info-value">{text}</span></div>')
+
+    def _station_rows(self, tester_ver, fw_ver):
+        return [
+            ('Station ID', getattr(self.run, 'station_id', '') or '—'),
+            ('Hostname', getattr(self.run, 'hostname', '') or '—'),
+            ('Tester Version', tester_ver),
+            ('Framework Version', fw_ver),
+            ('Python', getattr(self.run, 'python_version', '') or '—'),
+            ('OS', getattr(self.run, 'os', '') or '—'),
+        ]
+
+    def _generate_station_html(self, tester_ver, fw_ver):
+        items = ''.join(
+            f'<div class="info-item"><span class="info-label">{label}</span>'
+            f'<span class="info-value">{html_escape(str(value))}</span></div>'
+            for label, value in self._station_rows(tester_ver, fw_ver)
+        )
+        return f'<div class="card"><div class="card-title">Test Station</div>{items}</div>'
+
+    @staticmethod
+    def _metadata_value_str(value):
+        if isinstance(value, str):
+            return value
+        return json.dumps(value, default=str)
+
+    def _generate_metadata_html(self):
+        metadata = getattr(self.run, 'metadata', None)
+        if not metadata:
+            return ''
+        rows = ''.join(
+            f'<tr><td>{html_escape(str(k))}</td><td>{html_escape(self._metadata_value_str(v))}</td></tr>'
+            for k, v in metadata.items()
+        )
+        return (
+            '<div class="card">'
+            '<div class="card-title">Run Metadata</div>'
+            '<div class="table-wrapper">'
+            '<table class="attr-table">'
+            '<thead><tr><th>Key</th><th>Value</th></tr></thead>'
+            f'<tbody>{rows}</tbody>'
+            '</table></div></div>'
+        )
+
     # --------------------------------------------------------------- utilities
 
     def _format_duration(self, start_date, end_date):
@@ -1044,11 +1119,13 @@ html[data-theme="dark"] .theme-toggle .icon-moon{display:none}
         dut_img_html = (f'<img src="data:image/png;base64,{dut_b64}" class="dut-image" alt="DUT">'
                         if dut_b64 else '')
 
-        # ---- Framework version ----
-        try:
-            fw_ver = version('tester')
-        except Exception:
-            fw_ver = 'N/A'
+        # ---- Framework version (as recorded at run time; older runs fall back to installed) ----
+        fw_ver = getattr(self.run, 'framework_version', '')
+        if not fw_ver:
+            try:
+                fw_ver = version('tester')
+            except Exception:
+                fw_ver = 'N/A'
 
         tester_ver = self.run.tester_ver if self.run.tester_ver else 'N/A'
         generated  = self.run.end_date.strftime('%d %b %Y, %H:%M')
@@ -1083,6 +1160,9 @@ html[data-theme="dark"] .theme-toggle .icon-moon{display:none}
         start_str    = self.run.start_date.strftime('%H:%M:%S  %d/%m/%Y')
         dur_str      = self._format_duration(self.run.start_date, self.run.end_date)
         operator_str = getattr(self.run, 'operator', '') or '—'
+        stopped_html = self._generate_stopped_html()
+        station_html = self._generate_station_html(tester_ver, fw_ver)
+        metadata_html = self._generate_metadata_html()
 
         css = self._get_css()
 
@@ -1168,12 +1248,19 @@ html[data-theme="dark"] .theme-toggle .icon-moon{display:none}
             f'<span class="info-value text-mono" style="font-size:0.75rem">{config_hash_display}</span></div>'
             f'<div class="info-item"><span class="info-label">Station Hash</span>'
             f'<span class="info-value text-mono" style="font-size:0.75rem">{station_hash_display}</span></div>'
+            f'{stopped_html}'
             f'</div>'
 
             f'</div>\n'  # end .two-col
 
+            # Station
+            f'{station_html}\n'
+
             # Attributes
             f'{attrs_html}\n'
+
+            # Run metadata
+            f'{metadata_html}\n'
 
             # Results table
             f'<div class="card">'

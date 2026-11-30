@@ -1,4 +1,6 @@
 import hashlib
+import platform
+import socket
 import traceback
 import pathlib
 import copy
@@ -7,6 +9,7 @@ import os
 import ctypes
 from threading import Lock, RLock, Thread
 from datetime import datetime, timedelta
+from importlib.metadata import PackageNotFoundError, version
 from abc import ABC, abstractmethod, ABCMeta
 from .TestDB import TestDB
 from .TestProgram import TestProgram
@@ -22,7 +25,7 @@ from .StationConfig import (
 from pydantic import ValidationError
 from .TestCase import TestCase
 from .TestLogger import TestLogger
-from .TestUtil import AbortRunException, TestDialog, TestAttachment
+from .TestUtil import AbortRunException, TestDialog, TestAttachment, RunMetadata
 from .Dut import Dut
 from .DutConfig import (
     discover_test_classes, file_hash, load_dut_config, restore_backups, uses_json5,
@@ -48,6 +51,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self.config = config
         self.dialog = TestDialog()
         self.attachment = TestAttachment()
+        self.metadata = RunMetadata()
         self.logger = TestLogger(name=self.name, dirname=config.log_dir)
         self.logger.info(f'Starting Tester {self.name}')
 
@@ -74,6 +78,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self._reset_stats()
         self.active_test = -1
         self.abort_run = False
+        self.abort_reason = ''
+        self.aborted_by = ''
         self.failure_stop = None  # name of the abortonfailure test that stopped the current run
         self.serial_number = ''
         self.run_thread = None
@@ -108,6 +114,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self.interface.get_available_tests_handler = self._get_available_tests_handler
         self.interface.get_available_programs_handler = self._get_available_programs_handler
         self.interface.get_available_duts_handler = self._get_available_duts_handler
+        self.interface.get_available_stations_handler = self._get_available_stations_handler
         self.interface.query_test_results_handler = self._query_test_results_handler
         self.interface.get_state_handler = self._get_state_handler
         self.interface.reload_handler = self._reload_handler
@@ -228,6 +235,9 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
 
     def _stop_run_handler(self):
         if self.running and not self.abort_run:
+            op = self.current_operator or {}
+            self.aborted_by = op.get('display_name') or op.get('username', '')
+            self.abort_reason = 'Stopped by operator'
             self.abort_run = True
             if TestCase.is_executing():
                 self._ctype_async_raise(self._get_run_thread_id(), AbortRunException)
@@ -282,6 +292,9 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
 
     def _get_available_duts_handler(self):
         return self.db.get_available_duts()
+
+    def _get_available_stations_handler(self):
+        return self.db.get_available_stations()
 
     def _query_test_results_handler(self, query_params):
         return self.db.query_test_results(query_params)
@@ -625,6 +638,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self._init_assets()
 
     def _init_assets(self):
+        self.metadata.clear_station()
         try:
             self.assets = self._init(self.station_config)
         except Exception as e:
@@ -636,6 +650,24 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
                 detail=traceback.format_exc(),
             )
         self._clear_setup()
+
+    @property
+    def station_id(self) -> str:
+        """Configured ``station_id`` from station.json, or the computer's hostname."""
+        return (getattr(self.station_config, 'station_id', '') or '').strip() or socket.gethostname()
+
+    @staticmethod
+    def environment_info() -> dict:
+        try:
+            framework_version = version('tester')
+        except PackageNotFoundError:
+            framework_version = ''
+        return {
+            'hostname': socket.gethostname(),
+            'framework_version': framework_version,
+            'python_version': platform.python_version(),
+            'os': platform.platform(),
+        }
 
     def _retry_init_handler(self):
         """Re-run ``_init()`` with the current station configuration (e.g. after powering an instrument)."""

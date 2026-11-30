@@ -12,9 +12,9 @@ class SQLiteDatabase(DatabaseInterface):
     """SQLite database implementation."""
 
     RUNS_TABLE = "runs"
-    RUNS_COLS_DEF = "run_id integer primary key autoincrement, tester text, tester_ver text, dut text, dut_desc text, dut_product_id text, dut_image text, program text, program_desc text, start_date text, end_date text, result text, log text, attachment blob, program_modified integer, program_attr text, operator text, serial_number text, config_hash text, station_config_hash text"
-    RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash"
-    RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number"
+    RUNS_COLS_DEF = "run_id integer primary key autoincrement, tester text, tester_ver text, dut text, dut_desc text, dut_product_id text, dut_image text, program text, program_desc text, start_date text, end_date text, result text, log text, attachment blob, program_modified integer, program_attr text, operator text, serial_number text, config_hash text, station_config_hash text, station_id text, hostname text, framework_version text, python_version text, os text, metadata text, abort_reason text, aborted_by text"
+    RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by"
+    RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number, station_id, abort_reason, aborted_by"
     RESULT_TABLE = "results"
     RESULT_COLS_DEF = "result_id integer primary key autoincrement, run_id integer, date text, suite text, name text, tolerance text, value text, unit text, result text, comment text, infoonly integer, skip integer, attr text, result_type text, role text"
     RESULT_COLS = "run_id, date, suite, name, tolerance, value, unit, result, comment, infoonly, skip, attr, result_type, role"
@@ -79,6 +79,10 @@ class SQLiteDatabase(DatabaseInterface):
             if 'station_config_hash' not in columns:
                 cursor.execute(f'ALTER TABLE {self.RUNS_TABLE} ADD COLUMN station_config_hash text')
                 print("Added station_config_hash column to existing database")
+            for col in self.RUN_TRACE_COLS:
+                if col not in columns:
+                    cursor.execute(f'ALTER TABLE {self.RUNS_TABLE} ADD COLUMN {col} text')
+                    print(f"Added {col} column to existing database")
 
             # Check if role column exists in results table, add it if not (migration)
             cursor.execute(f"PRAGMA table_info({self.RESULT_TABLE})")
@@ -98,8 +102,10 @@ class SQLiteDatabase(DatabaseInterface):
                        str(run.end_date), str(run.result), json.dumps(run.log), run.attachment.getvalue(),
                        int(getattr(run, 'program_modified', False)), json.dumps(getattr(run, 'program_attr', {})),
                        getattr(run, 'operator', ''), getattr(run, 'serial_number', ''),
-                       getattr(run, 'config_hash', ''), getattr(run, 'station_config_hash', ''))
-            cursor.execute(f'INSERT INTO {self.RUNS_TABLE}({self.RUNS_COLS}) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', entities)
+                       getattr(run, 'config_hash', ''), getattr(run, 'station_config_hash', '')) \
+                + self._run_trace_values(run)
+            placeholders = ','.join('?' * len(entities))
+            cursor.execute(f'INSERT INTO {self.RUNS_TABLE}({self.RUNS_COLS}) VALUES({placeholders})', entities)
             run_id = cursor.lastrowid
             con.commit()
             return run_id
@@ -108,9 +114,11 @@ class SQLiteDatabase(DatabaseInterface):
         """Update the end time and result of a test run."""
         with self._connect() as con:
             cursor = con.cursor()
-            cursor.execute(f'UPDATE {self.RUNS_TABLE} SET end_date = ?, result = ?, log = ?, attachment = ?, program_modified = ? WHERE run_id = ?',
+            end_cols = ''.join(f', {c} = ?' for c in self.RUN_END_TRACE_COLS)
+            cursor.execute(f'UPDATE {self.RUNS_TABLE} SET end_date = ?, result = ?, log = ?, attachment = ?, program_modified = ?{end_cols} WHERE run_id = ?',
                           (str(run.end_date), str(run.result), json.dumps(run.log), run.attachment.getvalue(),
-                           int(getattr(run, 'program_modified', False)), run.run_id))
+                           int(getattr(run, 'program_modified', False)),
+                           *self._run_trace_values(run, self.RUN_END_TRACE_COLS), run.run_id))
             con.commit()
 
     def append_result(self, result: TestResult, run_id: int) -> None:
@@ -144,6 +152,7 @@ class SQLiteDatabase(DatabaseInterface):
                 run_dict['log'] = []
 
             run_dict['program_modified'] = bool(run_dict.get('program_modified', 0))
+            self._parse_run_metadata(run_dict)
 
             try:
                 run_dict['program_attr'] = json.loads(run_dict.get('program_attr', '{}'))
@@ -201,6 +210,14 @@ class SQLiteDatabase(DatabaseInterface):
             duts = cursor.fetchall()
             return [dut[0] for dut in duts]
 
+    def get_available_stations(self) -> list:
+        """Get list of all unique station IDs."""
+        with self._connect() as con:
+            cursor = con.cursor()
+            cursor.execute(f"SELECT DISTINCT station_id FROM {self.RUNS_TABLE} "
+                           f"WHERE station_id IS NOT NULL AND station_id != '' ORDER BY station_id")
+            return [row[0] for row in cursor.fetchall()]
+
     def query_test_results(self, query_params: dict) -> list:
         """Query test results with filters."""
         with self._connect() as con:
@@ -208,7 +225,7 @@ class SQLiteDatabase(DatabaseInterface):
 
             # Build the query - join results with runs to get DUT and program info
             query = f'''
-                SELECT res.run_id, res.date, res.suite, res.name, res.tolerance, res.value, res.unit, res.result, res.comment, res.infoonly, res.skip, res.attr, res.result_type, res.role, r.dut, r.program
+                SELECT res.run_id, res.date, res.suite, res.name, res.tolerance, res.value, res.unit, res.result, res.comment, res.infoonly, res.skip, res.attr, res.result_type, res.role, r.dut, r.program, r.station_id
                 FROM {self.RESULT_TABLE} res
                 JOIN {self.RUNS_TABLE} r ON res.run_id = r.run_id
                 WHERE 1=1
@@ -237,6 +254,7 @@ class SQLiteDatabase(DatabaseInterface):
                 # Extract DUT and program from the additional columns
                 dut = r[len(result_keys)]      # DUT is the next column after result columns
                 program = r[len(result_keys) + 1]  # Program is the column after DUT
+                station = r[len(result_keys) + 2]
 
                 # Reconstruct TestResult object
                 try:
@@ -244,6 +262,7 @@ class SQLiteDatabase(DatabaseInterface):
                     # Add DUT, program, and run_id info to the result
                     test_result_dict['DUT'] = dut
                     test_result_dict['Program'] = program
+                    test_result_dict['Station'] = station or ''
                     test_result_dict['run_id'] = result_dict['run_id']
                     results_list.append(test_result_dict)
                 except Exception as e:

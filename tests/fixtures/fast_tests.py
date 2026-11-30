@@ -10,6 +10,7 @@ from tester.TestResult import TestResult
 from tester.TestConfig import TestConfig
 from tester.TestResults.PassFailTestResult import PassFailTestCase
 from tester.TestResults.StringTestResult import StringTestCase
+from tester.TestUtil import AbortRunException, RunMetadata
 
 
 class FastPassTest(PassFailTestCase):
@@ -88,6 +89,19 @@ class SlowTest(PassFailTestCase):
     def _execute(self, config: TestConfig, assets, run_data: dict) -> TestResult.TestEval:
         time.sleep(1)
         return TestResult.TestEval.PASS
+
+
+class MetadataWriteTest(PassFailTestCase):
+    """Records a run-specific RunMetadata value."""
+    def _execute(self, config: TestConfig, assets, run_data: dict) -> TestResult.TestEval:
+        RunMetadata().set('fixture_id', 'FX-7')
+        return TestResult.TestEval.PASS
+
+
+class SelfAbortTest(PassFailTestCase):
+    """Aborts the run from inside the test, with a reason."""
+    def _execute(self, config: TestConfig, assets, run_data: dict) -> TestResult.TestEval:
+        raise AbortRunException("fixture lid open")
 
 
 #: Attempt counters for FlakyTest, keyed by attr['flaky_key'].
