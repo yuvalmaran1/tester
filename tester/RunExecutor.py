@@ -30,8 +30,8 @@ class RunExecutorMixin:
 
     Expects the host class to supply the following attributes on self:
     db, active_test, abort_run, failure_stop, running, test_run, active_program,
-    active_dut, dut_setup, dut_cleanup, logger, attachment, run_attr,
-    state, original_skip_states, interface, test_stats.
+    active_dut, dut_setup, dut_cleanup, logger, attachment, metadata, run_attr,
+    state, original_skip_states, interface, test_stats, abort_reason, aborted_by.
     """
 
     def _reset_stats(self, total=0):
@@ -184,8 +184,7 @@ class RunExecutorMixin:
             else:
                 self._execute_test_case(ts.setup)
                 skip_testcases = ts.setup.result.result != TestResult.TestEval.PASS
-                if ts.setup.result.result == TestResult.TestEval.ABORTED:
-                    self.abort_run = True
+                self._check_test_abort(ts.setup)
             self._record_result(ts.setup.result, run_id)
             self._update_run()
             self._test_done(ts.setup.result.result)
@@ -210,8 +209,7 @@ class RunExecutorMixin:
             else:
                 self._update_status(f"Executing Test Case '{tc.config.name}'")
                 self._execute_test_case(tc)
-                if tc.result.result == TestResult.TestEval.ABORTED:
-                    self.abort_run = True
+                self._check_test_abort(tc)
             self._record_result(tc.result, run_id)
             self._update_run()
             self._test_done(tc.result.result)
@@ -259,6 +257,8 @@ class RunExecutorMixin:
 
             self.running = True
         self.abort_run = False
+        self.abort_reason = ''
+        self.aborted_by = ''
         self.failure_stop = None
 
         self.run_thread = Thread(target=self._run, daemon=True)
@@ -291,6 +291,8 @@ class RunExecutorMixin:
                 if self.test_run.end_date is None:
                     self.test_run.end()
                 self.test_run.result = TestResult.TestEval.ERROR
+                self.test_run.abort_reason = self.abort_reason or f"Unhandled exception: {exc}"
+                self.test_run.aborted_by = self.aborted_by
                 if self.test_run.run_id is not None:
                     try:
                         self.db.update_run_end(self.test_run)
@@ -303,6 +305,7 @@ class RunExecutorMixin:
             self.active_test = -1
             self.dialog.close()
             self.attachment.set_run(None)
+            self.metadata.set_run(None)
             try:
                 self._update_tester()
             except Exception as state_exc:
@@ -338,6 +341,10 @@ class RunExecutorMixin:
         self.test_run.serial_number = self.serial_number
         self.test_run.config_hash = self.config_hash
         self.test_run.station_config_hash = self.station_config_hash
+        self.test_run.station_id = self.station_id
+        for key, value in self.environment_info().items():
+            setattr(self.test_run, key, value)
+        self.metadata.set_run(self.test_run)
         self.test_run.start()
         run_id = self.db.append_run(self.test_run)
         self.test_run.run_id = run_id
@@ -345,6 +352,7 @@ class RunExecutorMixin:
         self._pending_results = None
 
         self.logger.info(f"Starting Program '{self.active_program.name}'. RunID: {run_id}")
+        self.logger.info(f"Station: {self.test_run.station_id}")
         if self.serial_number:
             self.logger.info(f"Serial number: {self.serial_number}")
         self.logger.info(f"Config hash: {self.config_hash[:12]}…")
@@ -359,6 +367,10 @@ class RunExecutorMixin:
         self.run_data = None
         self.running = False
         self.test_run.end()
+        if not self.abort_reason and self.failure_stop is not None:
+            self.abort_reason = f"Stopped after '{self.failure_stop}' failed (abortonfailure)"
+        self.test_run.abort_reason = self.abort_reason
+        self.test_run.aborted_by = self.aborted_by
         self._track_program_modifications()
         self._update_status("Idle")
         self.active_test = -1
@@ -367,6 +379,16 @@ class RunExecutorMixin:
         self.logger.stop_run()
         self.db.update_run_end(self.test_run)
         self.attachment.set_run(None)
+        self.metadata.set_run(None)
+
+    def _check_test_abort(self, test_case: TestCase):
+        """Stop the run when a test ended ABORTED, recording which test aborted it."""
+        if test_case.result.result != TestResult.TestEval.ABORTED:
+            return
+        if not self.abort_reason:
+            comment = test_case.result.comment
+            self.abort_reason = f"Aborted by test '{test_case.config.name}'" + (f": {comment}" if comment else '')
+        self.abort_run = True
 
     def _execute_program_once(self, run_id, run_data_before):
         """One attempt of the whole program: DUT setup, all suites, DUT cleanup."""
@@ -377,8 +399,7 @@ class RunExecutorMixin:
             self._update_status(f"Executing Test Case '{self.dut_setup.config.name}'")
             self._execute_test_case(self.dut_setup)
             skip_all = self.dut_setup.result.result != TestResult.TestEval.PASS
-            if self.dut_setup.result.result == TestResult.TestEval.ABORTED:
-                self.abort_run = True
+            self._check_test_abort(self.dut_setup)
             self._record_result(self.dut_setup.result, run_id)
             self._update_run()
             self._test_done(self.dut_setup.result.result)

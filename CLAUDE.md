@@ -87,6 +87,9 @@ TestRun           — in-progress run state; written to DB on completion
                     - `serial_number` — unit serial number entered by the operator before the run (stored in DB, shown in report and run list)
                     - `config_hash` — SHA-256 of `duts.json` at run time (stored in DB, shown in report; use to verify which test limits were active)
                     - `station_config_hash` — SHA-256 of `station.json` at run time (stored in DB, shown in report)
+                    - `station_id`, `hostname`, `framework_version`, `python_version`, `os` — station/environment captured at run start
+                    - `metadata` — free-form dict recorded via `RunMetadata` (JSON in DB, table in report)
+                    - `abort_reason` / `aborted_by` — why the run stopped early and which operator pressed Stop
 ```
 
 **TestCase types** (in `tester/TestResults/`): each pairs a `TestCase` subclass with a `TestResult` subclass:
@@ -147,11 +150,17 @@ Tests live in `tests/`. The `conftest.py` provides:
 
 ## Traceability
 
-Two fields are automatically recorded with every test run for ISO 9001 compliance:
+The following fields are automatically recorded with every test run for ISO 9001 compliance:
 
 - **Serial number** (`runs.serial_number`): the unit-under-test serial number. Set via the "Unit Serial Number" input in the dashboard UI, or programmatically via `tester.serial_number = 'SN-xxx'` before calling `run()`. Shown in the HTML report and the runs list. Hidden in the UI when a generator is active.
 - **Config hash** (`runs.config_hash`): SHA-256 of `duts.json` at the moment the run starts. Computed automatically; shown (truncated) in the HTML report. Use it to verify that two runs used identical test limits and sequences.
 - **Station config hash** (`runs.station_config_hash`): SHA-256 of `station.json` at run time; shown as "Station Hash" in reports. Changes whenever an admin saves Station Settings.
+- **Station ID** (`runs.station_id`): `StationConfig.station_id` (built-in field in `station.json`), or `socket.gethostname()` when blank — see `Tester.station_id`. Shown in reports and the runs list, filterable on the Runs and Tests pages (`/get_available_stations`, `stations` query param). Needed when several stations share one PostgreSQL database.
+- **Environment** (`runs.hostname`, `framework_version`, `python_version`, `os`): captured by `Tester.environment_info()` at run start; shown in the report's "Test Station" section.
+- **Run metadata** (`runs.metadata`, JSON text): `tester.TestUtil.RunMetadata` singleton. `set()`/`update()` while no run is active (e.g. in `_init()`) → station-level, copied into every run and cleared before each `_init()`; while a run executes → that run only. Non-JSON values are stored as `str()`.
+- **Stop reason** (`runs.abort_reason`, `runs.aborted_by`): "Stopped by operator" + operator name, "Aborted by test '<name>': <AbortRunException message>", "Stopped after '<name>' failed (abortonfailure)", or "Unhandled exception: …". Empty when the run completed.
+
+New run columns go in `DatabaseInterface.RUN_TRACE_COLS` (auto-migrated in both backends); those that change during a run also go in `RUN_END_TRACE_COLS` so `update_run_end()` rewrites them.
 
 ## Station Configuration UI
 

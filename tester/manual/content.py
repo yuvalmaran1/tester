@@ -68,12 +68,12 @@ The run passes only if no test failed, had an error or was aborted. Some tests a
 RESULTS = """\
 # Results and reports
 
-Every run is saved with the serial number, the operator, the date, all results and the run log.
+Every run is saved with the serial number, the operator, the test station, the date, all results and the run log.
 
-- The **Runs** page lists all runs. Open a run to view its report, or download it as HTML or PDF.
-- The **Tests** page shows the values of one or more tests across many runs, with a histogram - useful to see trends and how close units are to their limits.
+- The **Runs** page lists all runs. Open a run to view its report, or download it as HTML or PDF. If a run was stopped early, hover over its result to see why.
+- The **Tests** page shows the values of one or more tests across many runs, with a histogram - useful to see trends and how close units are to their limits. You can filter by test station.
 
-Each report also shows a **Config Hash** and a **Station Hash**. They identify the test limits and the station settings that were active during the run, so two runs with the same hashes were tested in exactly the same way.
+Each report also shows a **Config Hash** and a **Station Hash**. They identify the test limits and the station settings that were active during the run, so two runs with the same hashes were tested in exactly the same way. The **Test Station** section shows which station and software versions ran the test.
 """
 
 NOT_READY = """\

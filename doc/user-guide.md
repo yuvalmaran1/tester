@@ -145,6 +145,8 @@ Every station also supports a built-in `ui_theme` setting. Use `"light"` or `"da
 
 Operators can switch modes at any time using the theme button in the sidebar. The station setting is reapplied when the UI is reloaded.
 
+Every station also has a built-in `station_id` setting: a unique name for the station (e.g. `"LAB-01"`) that is stored with every run, shown in reports and the Runs list, and offered as a filter on the Runs and Tests pages. When left blank, the computer's hostname is used. Set it explicitly when several stations write to the same PostgreSQL database, so their runs can be told apart even if a PC is replaced or renamed.
+
 The validated config object is passed to `_init()` and its fields are accessed by name:
 
 ```python
@@ -198,6 +200,8 @@ This applies to headless testers (`ui=False`) as well; check `tester.setup_requi
 ### Traceability
 
 The SHA-256 of `station.json` is stored with every run (`runs.station_config_hash`) and shown as **Station Hash** in the HTML and PDF reports, alongside the `duts.json` **Config Hash**.
+
+Each run also records the **station ID**, the computer's **hostname**, the **framework**, **Python** and **OS** versions (shown in the report's *Test Station* section), any **run metadata** (see [Run Metadata](utilities.md#run-metadata)), and — when the run stopped early — the **stop reason** and the operator who pressed Stop.
 
 ---
 

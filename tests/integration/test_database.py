@@ -1,5 +1,6 @@
 """Integration tests for SQLiteDatabase: CRUD, role filter, query, migration."""
 import sqlite3
+from datetime import datetime
 import pytest
 import pyjson5 as json
 
@@ -344,6 +345,84 @@ def test_migration_adds_serial_and_hash_columns(tmp_path):
         cols = [row[1] for row in con.execute('PRAGMA table_info(runs)').fetchall()]
     assert 'serial_number' in cols
     assert 'config_hash' in cols
+    assert set(SQLiteDatabase.RUN_TRACE_COLS) <= set(cols)
+
+
+# ── Traceability: station, environment, metadata, abort info ─────────────────
+
+def _station_run(station_id='LAB-01', dut='DUT'):
+    run = _run(dut=dut)
+    run.station_id = station_id
+    run.hostname = 'host-1'
+    run.framework_version = '1.2.3'
+    run.python_version = '3.12.1'
+    run.os = 'Windows-11'
+    run.metadata = {'dmm': 'SN-1', 'cal': {'due': '2027-01-01'}}
+    return run
+
+
+def test_trace_fields_stored_and_retrieved(db):
+    run_id = db.create_run(_station_run())
+    got = db.get_run(run_id)
+    assert (got.station_id, got.hostname, got.framework_version, got.python_version, got.os) == \
+        ('LAB-01', 'host-1', '1.2.3', '3.12.1', 'Windows-11')
+    assert got.metadata == {'dmm': 'SN-1', 'cal': {'due': '2027-01-01'}}
+    assert got.abort_reason == '' and got.aborted_by == ''
+
+
+def test_update_run_end_stores_metadata_and_abort_info(db):
+    run = _station_run()
+    run.run_id = db.create_run(run)
+    run.metadata['fixture'] = 'FX-7'
+    run.abort_reason = 'Stopped by operator'
+    run.aborted_by = 'Alice'
+    db.update_run_end(run)
+    got = db.get_run(run.run_id)
+    assert got.metadata['fixture'] == 'FX-7'
+    assert (got.abort_reason, got.aborted_by) == ('Stopped by operator', 'Alice')
+    listed = json.loads(db.get_runs())[0]
+    assert (listed['station_id'], listed['abort_reason'], listed['aborted_by']) == \
+        ('LAB-01', 'Stopped by operator', 'Alice')
+
+
+def test_non_json_metadata_stored_as_string(db):
+    run = _station_run()
+    run.metadata = {'when': datetime(2026, 1, 2)}
+    got = db.get_run(db.create_run(run))
+    assert got.metadata == {'when': '2026-01-02 00:00:00'}
+
+
+def test_available_stations_and_query_by_station(db):
+    for station in ('LAB-02', 'LAB-01', 'LAB-01', ''):
+        run_id = db.create_run(_station_run(station))
+        db.append_result(_result('T1'), run_id)
+    assert db.get_available_stations() == ['LAB-01', 'LAB-02']
+    rows = db.query_test_results({'test_names': 'T1', 'stations': 'LAB-02'})
+    assert [r['Station'] for r in rows] == ['LAB-02']
+
+
+def test_legacy_run_without_trace_columns_reads_defaults(tmp_path):
+    db_path = str(tmp_path / 'legacy_station.db')
+    with sqlite3.connect(db_path) as con:
+        con.execute(
+            "CREATE TABLE runs("
+            "run_id integer primary key autoincrement, tester text, tester_ver text, "
+            "dut text, dut_desc text, dut_product_id text, dut_image text, "
+            "program text, program_desc text, start_date text, end_date text, "
+            "result text, log text, attachment blob, program_modified integer, "
+            "program_attr text, operator text, serial_number text, config_hash text, "
+            "station_config_hash text)"
+        )
+        con.execute(
+            "INSERT INTO runs(tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, "
+            "program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr) "
+            "VALUES('T', '1', 'D', '', '', '', 'P', '', '2026-01-01 00:00:00.000000', "
+            "'2026-01-01 00:01:00.000000', 'PASS', '[]', x'', 0, '{}')"
+        )
+        con.commit()
+
+    got = SQLiteDatabase(db_path).get_run(1)
+    assert got.station_id == '' and got.metadata == {} and got.abort_reason == ''
 
 # ?? Clear runs ????????????????????????????????????????????????????????????????
 

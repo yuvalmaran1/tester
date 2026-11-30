@@ -61,9 +61,11 @@ export default function TestQueryPage() {
     const [availableTests, setAvailableTests] = React.useState([]);
     const [availablePrograms, setAvailablePrograms] = React.useState([]);
     const [availableDuts, setAvailableDuts] = React.useState([]);
+    const [availableStations, setAvailableStations] = React.useState([]);
     const [selectedTests, setSelectedTests] = React.useState([]);
     const [selectedPrograms, setSelectedPrograms] = React.useState([]);
     const [selectedDuts, setSelectedDuts] = React.useState([]);
+    const [selectedStations, setSelectedStations] = React.useState([]);
     const [selectedResults, setSelectedResults] = React.useState([]);
     const [startDate, setStartDate] = React.useState(null);
     const [endDate, setEndDate] = React.useState(null);
@@ -83,6 +85,11 @@ export default function TestQueryPage() {
         axios.get("/get_available_duts").then(r => setAvailableDuts(r.data)).catch(() => {});
     }, [isOnline]);
 
+    const getAvailableStations = React.useCallback(() => {
+        if (!isOnline) return;
+        axios.get("/get_available_stations").then(r => setAvailableStations(r.data)).catch(() => {});
+    }, [isOnline]);
+
     const queryTestResults = React.useCallback(() => {
         if (!isOnline || selectedTests.length === 0) return;
         setLoading(true);
@@ -90,6 +97,7 @@ export default function TestQueryPage() {
             test_names: selectedTests.join(',')  || undefined,
             programs:   selectedPrograms.join(',') || undefined,
             duts:       selectedDuts.join(',')    || undefined,
+            stations:   selectedStations.join(',') || undefined,
             results:    selectedResults.join(',') || undefined,
             start_date: startDate ? startDate.toISOString().split('T')[0] : undefined,
             end_date:   endDate   ? endDate.toISOString().split('T')[0]   : undefined,
@@ -98,19 +106,19 @@ export default function TestQueryPage() {
         axios.get("/query_test_results", { params })
             .then(r => { setTestResults(r.data); setLoading(false); })
             .catch(() => setLoading(false));
-    }, [selectedTests, selectedPrograms, selectedDuts, selectedResults, startDate, endDate, isOnline]);
+    }, [selectedTests, selectedPrograms, selectedDuts, selectedStations, selectedResults, startDate, endDate, isOnline]);
 
     const clearFilters = () => {
-        setSelectedTests([]); setSelectedPrograms([]); setSelectedDuts([]);
+        setSelectedTests([]); setSelectedPrograms([]); setSelectedDuts([]); setSelectedStations([]);
         setSelectedResults([]); setStartDate(null); setEndDate(null); setTestResults([]);
     };
 
     React.useEffect(() => {
-        if (isOnline) { getAvailableTests(); getAvailablePrograms(); getAvailableDuts(); }
-    }, [isOnline, getAvailableTests, getAvailablePrograms, getAvailableDuts]);
+        if (isOnline) { getAvailableTests(); getAvailablePrograms(); getAvailableDuts(); getAvailableStations(); }
+    }, [isOnline, getAvailableTests, getAvailablePrograms, getAvailableDuts, getAvailableStations]);
 
     React.useEffect(() => { setTestResults([]); },
-        [selectedTests, selectedPrograms, selectedDuts, selectedResults, startDate, endDate]);
+        [selectedTests, selectedPrograms, selectedDuts, selectedStations, selectedResults, startDate, endDate]);
 
     const MultiSelect = ({ label, value, onChange, options }) => (
         <FormControl fullWidth size="small">
@@ -157,6 +165,7 @@ export default function TestQueryPage() {
                     <MultiSelect label="Test Names"         value={selectedTests}    onChange={setSelectedTests}    options={availableTests}    />
                     <MultiSelect label="Programs"           value={selectedPrograms} onChange={setSelectedPrograms} options={availablePrograms} />
                     <MultiSelect label="Devices Under Test" value={selectedDuts}     onChange={setSelectedDuts}     options={availableDuts}     />
+                    <MultiSelect label="Stations"           value={selectedStations} onChange={setSelectedStations} options={availableStations} />
                     <MultiSelect
                         label="Results" value={selectedResults} onChange={setSelectedResults}
                         options={['PASS','FAIL','ERROR','SKIPPED','ABORTED']}
@@ -229,6 +238,7 @@ export default function TestQueryPage() {
                                     <TableCell sx={{ width: 60 }}>Run</TableCell>
                                     <TableCell>Program</TableCell>
                                     <TableCell>DUT</TableCell>
+                                    <TableCell>Station</TableCell>
                                     <TableCell>Suite</TableCell>
                                     <TableCell>Test Name</TableCell>
                                     <TableCell align="center" sx={{ width: 96 }}>Result</TableCell>
@@ -248,6 +258,7 @@ export default function TestQueryPage() {
                                                 </TableCell>
                                                 <TableCell sx={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{r.Program || '—'}</TableCell>
                                                 <TableCell sx={{ fontSize: '0.85rem', fontWeight: 500 }}>{r.DUT || '—'}</TableCell>
+                                                <TableCell sx={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{r.Station || '—'}</TableCell>
                                                 <TableCell sx={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{r.Suite || '—'}</TableCell>
                                                 <TableCell sx={{ fontWeight: 600 }}>{r.Name || '—'}</TableCell>
                                                 <TableCell align="center"><ResultBadge result={r.Result} /></TableCell>

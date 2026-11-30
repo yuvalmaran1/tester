@@ -1,3 +1,4 @@
+import json as std_json
 from abc import ABC, abstractmethod
 from typing import List, Dict, Any
 from ..TestResult import TestResult
@@ -6,6 +7,30 @@ from ..TestRun import TestRun
 
 class DatabaseInterface(ABC):
     """Abstract base class for database implementations."""
+
+    # Text columns of the runs table added for station/environment traceability.
+    # Existing databases are migrated by adding any that are missing.
+    RUN_TRACE_COLS = ('station_id', 'hostname', 'framework_version', 'python_version', 'os',
+                      'metadata', 'abort_reason', 'aborted_by')
+    # Subset that can change while the run executes; rewritten by update_run_end().
+    RUN_END_TRACE_COLS = ('metadata', 'abort_reason', 'aborted_by')
+
+    @staticmethod
+    def _run_trace_values(run: TestRun, cols=RUN_TRACE_COLS) -> tuple:
+        values = []
+        for col in cols:
+            if col == 'metadata':
+                values.append(std_json.dumps(getattr(run, 'metadata', None) or {}, default=str))
+            else:
+                values.append(getattr(run, col, '') or '')
+        return tuple(values)
+
+    @staticmethod
+    def _parse_run_metadata(run_dict: dict) -> None:
+        try:
+            run_dict['metadata'] = std_json.loads(run_dict.get('metadata') or '{}')
+        except (TypeError, ValueError):
+            run_dict['metadata'] = {}
 
     @abstractmethod
     def create_run(self, run: TestRun) -> int:
@@ -45,6 +70,11 @@ class DatabaseInterface(ABC):
     @abstractmethod
     def get_available_duts(self) -> list:
         """Get list of all unique DUT names."""
+        pass
+
+    @abstractmethod
+    def get_available_stations(self) -> list:
+        """Get list of all unique station IDs."""
         pass
 
     @abstractmethod
@@ -94,6 +124,12 @@ class DatabaseInterface(ABC):
         elif query_params.get('dut'):
             filters.append('r.dut = ' + param_placeholder)
             params.append(query_params['dut'])
+
+        if query_params.get('stations'):
+            stations = query_params['stations'].split(',')
+            placeholders = ', '.join([param_placeholder] * len(stations))
+            filters.append(f'r.station_id IN ({placeholders})')
+            params.extend(stations)
 
         # Handle multiple selections for results
         if query_params.get('results'):

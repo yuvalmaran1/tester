@@ -51,6 +51,10 @@ class TestDB:
         """Get list of all unique DUT names."""
         return self.db.get_available_duts()
 
+    def get_available_stations(self) -> list:
+        """Get list of all unique station IDs."""
+        return self.db.get_available_stations()
+
     def query_test_results(self, query_params: dict) -> list:
         """Query test results with filters."""
         return self.db.query_test_results(query_params)

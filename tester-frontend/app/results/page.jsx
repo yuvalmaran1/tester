@@ -23,7 +23,7 @@ export default function ResultsPage() {
     const { isOnline, connecting } = useConnection();
     const [runs, setRuns] = React.useState([]);
     const [loading, setLoading] = React.useState(true);
-    const [filters, setFilters] = React.useState({ dut: '', program: '', serial_number: '', operator: '', result: '' });
+    const [filters, setFilters] = React.useState({ dut: '', program: '', serial_number: '', operator: '', station_id: '', result: '' });
 
     const getState = React.useCallback(() => {
         if (!isOnline) { setLoading(false); return; }
@@ -51,7 +51,8 @@ export default function ResultsPage() {
         };
         if (filters.result && r.result !== filters.result) return false;
         return match('dut', 'dut') && match('program', 'program') &&
-            match('serial_number', 'serial_number') && match('operator', 'operator');
+            match('serial_number', 'serial_number') && match('operator', 'operator') &&
+            match('station_id', 'station_id');
     });
 
     const hasFilters = Object.values(filters).some(v => v !== '');
@@ -77,7 +78,7 @@ export default function ResultsPage() {
                 <div className="flex items-center gap-3">
                     {hasFilters && (
                         <button
-                            onClick={() => setFilters({ dut: '', program: '', serial_number: '', operator: '', result: '' })}
+                            onClick={() => setFilters({ dut: '', program: '', serial_number: '', operator: '', station_id: '', result: '' })}
                             className="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
                             style={{ backgroundColor: 'rgba(239,68,68,0.1)', color: '#f87171', border: '1px solid rgba(239,68,68,0.25)' }}
                         >
@@ -118,6 +119,7 @@ export default function ResultsPage() {
                                 <TableCell>Program</TableCell>
                                 <TableCell>Serial Number</TableCell>
                                 <TableCell>Operator</TableCell>
+                                <TableCell>Station</TableCell>
                                 <TableCell align="center">Start Time</TableCell>
                                 <TableCell align="center">Duration</TableCell>
                                 <TableCell align="center" sx={{ width: 96 }}>Result</TableCell>
@@ -140,6 +142,10 @@ export default function ResultsPage() {
                                 <TableCell>
                                     <input style={FILTER_INPUT_SX} placeholder="Filter…" value={filters.operator}
                                         onChange={e => setFilter('operator', e.target.value)} />
+                                </TableCell>
+                                <TableCell>
+                                    <input style={FILTER_INPUT_SX} placeholder="Filter…" value={filters.station_id}
+                                        onChange={e => setFilter('station_id', e.target.value)} />
                                 </TableCell>
                                 <TableCell /><TableCell />
                                 <TableCell align="center">
@@ -166,7 +172,7 @@ export default function ResultsPage() {
                         <TableBody>
                             {filtered.length === 0 ? (
                                 <TableRow>
-                                    <TableCell colSpan={9} align="center" sx={{ py: 6, color: 'var(--text-secondary)', fontSize: '0.875rem' }}>
+                                    <TableCell colSpan={10} align="center" sx={{ py: 6, color: 'var(--text-secondary)', fontSize: '0.875rem' }}>
                                         No runs match the current filters
                                     </TableCell>
                                 </TableRow>

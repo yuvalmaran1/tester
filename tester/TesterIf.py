@@ -105,6 +105,7 @@ class TesterIf:
         self.get_available_tests_handler = None
         self.get_available_programs_handler = None
         self.get_available_duts_handler = None
+        self.get_available_stations_handler = None
         self.query_test_results_handler = None
         self.login_handler = None
         self.logout_handler = None
@@ -187,6 +188,7 @@ class TesterIf:
         self._add_endpoint(endpoint='/get_available_tests', endpoint_name='/get_available_tests', handler=self._get_available_tests_handler)
         self._add_endpoint(endpoint='/get_available_programs', endpoint_name='/get_available_programs', handler=self._get_available_programs_handler)
         self._add_endpoint(endpoint='/get_available_duts', endpoint_name='/get_available_duts', handler=self._get_available_duts_handler)
+        self._add_endpoint(endpoint='/get_available_stations', endpoint_name='/get_available_stations', handler=self._get_available_stations_handler)
         self._add_endpoint(endpoint='/query_test_results', endpoint_name='/query_test_results', handler=self._query_test_results_handler)
         self._add_endpoint(endpoint='/req/', endpoint_name='/req/', methods = ['GET', 'POST'], handler=self._request_handler)
 
@@ -326,6 +328,12 @@ class TesterIf:
             return Response(json.dumps(duts), mimetype="text/json")
         return Response(json.dumps([]), mimetype="text/json")
 
+    def _get_available_stations_handler(self):
+        if self.get_available_stations_handler:
+            stations = self.get_available_stations_handler()
+            return Response(json.dumps(stations), mimetype="text/json")
+        return Response(json.dumps([]), mimetype="text/json")
+
     def _query_test_results_handler(self):
         if self.query_test_results_handler:
             try:
@@ -349,6 +357,7 @@ class TesterIf:
                     'program': program,  # fallback for backward compatibility
                     'duts': duts,
                     'dut': dut,  # fallback for backward compatibility
+                    'stations': request.args.get('stations'),
                     'results': results,
                     'result': result,  # fallback for backward compatibility
                     'start_date': start_date,

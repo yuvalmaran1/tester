@@ -31,7 +31,9 @@ class TestCase(ABC):
             TestLogger().info(f'{self.config.name} value: {self.result.value}')
         except AbortRunException as e:
             self.result.result = TestResult.TestEval.ABORTED
-            TestLogger().warning('Run aborted by user')
+            if str(e):
+                self.set_comment(str(e))
+            TestLogger().warning('Run aborted')
         except Exception as e:
             self.set_comment(str(e))
             self.result.result = TestResult.TestEval.ERROR

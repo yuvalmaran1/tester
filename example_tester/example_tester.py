@@ -23,6 +23,7 @@ from pydantic import Field
 from tester import Tester
 from tester.TesterConfig import TesterConfig
 from tester.StationConfig import StationConfig
+from tester.TestUtil import RunMetadata
 from tester.paths import app_path, data_path
 
 from instruments.simulated_instruments import (
@@ -104,6 +105,12 @@ class SensorBoardTester(Tester):
         Replace each Simulated* class with a real driver to move from
         simulation to production.
         """
+        # Station-level metadata is stored with every run (DB + report). Real
+        # drivers would read these from the instrument (e.g. *IDN?).
+        RunMetadata().update({
+            "psu": f"SimulatedPSU @ {station_config.psu_address}",
+            "dmm": "SimulatedDMM SN-DMM-0001 (cal. due 2027-06-30)",
+        })
         return SensorBoardAssets(
             psu       = SimulatedPSU(ip=station_config.psu_address),
             dmm       = SimulatedDMM(),
