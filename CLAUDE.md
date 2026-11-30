@@ -115,10 +115,14 @@ TestCase defaults → TestSuite.attr → TestProgram.attr → per-program ts_att
 
 Next.js 13 App Router with `output: 'export'` (static export). All pages are client components (`'use client'`).
 
-**Three pages:**
+**Pages:**
 - `/` (`app/page.jsx`) — live dashboard: DUT/program selector, run controls, test result table, log modal
 - `/results` (`app/results/page.jsx`) — historical run browser
 - `/test-query` (`app/test-query/page.jsx`) — cross-run test result query and histogram
+- `/admin` (`app/admin/page.jsx`) — operators, station settings, clear database (admin only)
+- `/dut-editor` (`app/dut-editor/page.jsx`) — tree editor for `duts.json` (admin only). Pure logic (duts.json ↔ model, drop rules, validation) lives in `components/dut-editor/treeModel.js`; the backend side (class discovery, validation, save with backup) is `tester/DutConfig.py` plus the `get_dut_config` / `get_test_catalog` / `save_dut_config` handlers in `Tester`
+
+New pages also need a Flask route in `TesterIf._add_endpoints()` that renders the exported `<page>.html`.
 
 **Key components:**
 - `socket.jsx` — Socket.IO client singleton + `SocketContext`

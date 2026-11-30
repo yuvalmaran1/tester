@@ -1,32 +1,15 @@
 {
-    // Smart Sensor Board — DUT and test program definitions.
-    //
-    // Test programs
-    // ─────────────
-    // Quick Sanity    Power + Firmware (pre-test screen, ~30 s)
-    // Full Production All suites in sequence (complete factory test, ~3 min)
-    // Calibration Only Sensors + Calibration (re-calibration jig, ~1 min)
-    //
-    // Suite execution order within Full Production:
-    //   Power Rails → Firmware → Memory → Sensors → Connectivity →
-    //   Calibration → Programming
-    //
-    // attr merge chain (later wins):
-    //   TestCase defaults → TestSuite.attr → TestProgram.attr → ts_attr override
-    // ──────────────────────────────────────────────────────────────────────────
     "duts": [
         {
+            "_comment": "Smart Sensor Board. Programs: Quick Sanity = Power + Firmware (pre-test screen, ~30 s); Full Production = all suites in sequence (complete factory test, ~3 min); Calibration Only = Sensors + Calibration (re-calibration jig, ~1 min). Attribute merge chain (later wins): TestCase defaults -> TestSuite.attr -> TestProgram.attr -> ts_attr override. 'module' holds DutSetup / DutCleanup.",
             "name": "Smart Sensor Board",
             "description": "Wi-Fi + BLE IoT sensor node with temperature/humidity sensors",
             "product_id": "SSB-001-A",
             "image": "./assets/example.png",
-            // Module that contains DutSetup / DutCleanup
             "module": "tests.generic_tests",
             "setup": "DutSetup",
             "cleanup": "DutCleanup",
-            // ── Test suite definitions ─────────────────────────────────────
             "testsuites": [
-                // ── Power Rails ───────────────────────────────────────────
                 {
                     "name": "Power Rails",
                     "module": "tests.generic_tests",
@@ -65,8 +48,8 @@
                             "test": "VoltageRailTest",
                             "unit": "V",
                             "tolerance": {
-                                "min": 4.900,
-                                "max": 5.100
+                                "min": 4.9,
+                                "max": 5.1
                             },
                             "attr": {
                                 "rail": "5v"
@@ -90,8 +73,6 @@
                             "module": "tests.power_tests",
                             "test": "CurrentDrawTest",
                             "unit": "mA",
-                            // Abnormal idle current suggests a short — stop the run
-                            // (suite/DUT cleanup still runs to power the board down).
                             "abortonfailure": true,
                             "tolerance": {
                                 "min": 30.0,
@@ -99,7 +80,8 @@
                             },
                             "attr": {
                                 "state": "idle"
-                            }
+                            },
+                            "_comment": "Abnormal idle current suggests a short - stop the run (suite/DUT cleanup still runs to power the board down)."
                         },
                         {
                             "name": "Active Current",
@@ -116,7 +98,6 @@
                         }
                     ]
                 },
-                // ── Firmware ──────────────────────────────────────────────
                 {
                     "name": "Firmware",
                     "module": "tests.generic_tests",
@@ -146,7 +127,6 @@
                         }
                     ]
                 },
-                // ── Memory ────────────────────────────────────────────────
                 {
                     "name": "Memory",
                     "module": "tests.generic_tests",
@@ -170,7 +150,6 @@
                         }
                     ]
                 },
-                // ── Sensors ───────────────────────────────────────────────
                 {
                     "name": "Sensors",
                     "module": "tests.generic_tests",
@@ -213,7 +192,6 @@
                         }
                     ]
                 },
-                // ── Connectivity ──────────────────────────────────────────
                 {
                     "name": "Connectivity",
                     "module": "tests.generic_tests",
@@ -242,10 +220,8 @@
                         }
                     ]
                 },
-                // ── Calibration ───────────────────────────────────────────
-                // Compute offset → write to DUT NV storage.
-                // run_data carries the offset between the two test cases.
                 {
+                    "_comment": "Compute offset -> write to DUT NV storage. run_data carries the offset between the two test cases.",
                     "name": "Calibration",
                     "module": "tests.generic_tests",
                     "setup": "SuiteSetup",
@@ -268,10 +244,8 @@
                         }
                     ]
                 },
-                // ── Programming ───────────────────────────────────────────
-                // Operator assigns serial number via UI dialog; test verifies
-                // the NV write-back.
                 {
+                    "_comment": "Operator assigns the serial number via a UI dialog; the test verifies the NV write-back.",
                     "name": "Programming",
                     "module": "tests.generic_tests",
                     "setup": "SuiteSetup",
@@ -300,7 +274,6 @@
                     ]
                 }
             ],
-            // ── Test programs ──────────────────────────────────────────────
             "programs": [
                 {
                     "name": "Quick Sanity",
@@ -313,8 +286,6 @@
                 {
                     "name": "Full Production",
                     "description": "Complete factory test sequence including calibration and programming (~3 min)",
-                    // SN generator: serial number is auto-assigned before each run; manual
-                    // input is hidden in the UI when this key is present.
                     "sn_generator": {
                         "module": "sn_generators",
                         "test": "IncrementalSNGenerator"
@@ -327,7 +298,8 @@
                         "Connectivity",
                         "Calibration",
                         "Programming"
-                    ]
+                    ],
+                    "_comment": "SN generator: the serial number is auto-assigned before each run; manual input is hidden in the UI when this key is present."
                 },
                 {
                     "name": "Calibration Only",

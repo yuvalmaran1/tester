@@ -273,6 +273,8 @@ class PowerOffCleanup(PassFailTestCase):
 
 `duts.json` is a JSON5 file (comments allowed, trailing commas OK) with a single top-level key `"duts"` containing an array of DUT objects.
 
+Admins can also edit it from the browser with the [DUT Editor](ui.md#dut-editor-dut-editor). The editor writes plain JSON, so `//` comments are not kept; any item can instead carry a `"_comment"` string (shown as **Notes** in the editor), which the framework ignores.
+
 ### Full structure
 
 ```jsonc

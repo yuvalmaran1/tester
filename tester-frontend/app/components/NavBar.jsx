@@ -46,6 +46,21 @@ const NAV = [
     },
 ];
 
+const ADMIN_NAV = [
+    {
+        href: '/dut-editor',
+        label: 'DUT Editor',
+        icon: (
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 5h6M4 5v14M4 12h6M4 19h6" />
+                <rect x="12" y="3" width="8" height="4" rx="1" strokeWidth={2} />
+                <rect x="12" y="10" width="8" height="4" rx="1" strokeWidth={2} />
+                <rect x="12" y="17" width="8" height="4" rx="1" strokeWidth={2} />
+            </svg>
+        ),
+    },
+];
+
 export default function Sidebar() {
     const theme = useTheme();
     const { mode, toggleColorMode } = useColorMode();
@@ -94,7 +109,7 @@ export default function Sidebar() {
 
     const handleLogout = () => {
         socket.emit('logout');
-        if (pathname?.startsWith('/admin')) router.push('/');
+        if (pathname?.startsWith('/admin') || pathname?.startsWith('/dut-editor')) router.push('/');
     };
 
     return (
@@ -141,7 +156,7 @@ export default function Sidebar() {
 
             {/* Nav links */}
             <nav className="flex-1 px-3 py-4 space-y-1">
-                {NAV.map(({ href, label, icon }) => {
+                {[...NAV, ...(operator?.role === 'admin' ? ADMIN_NAV : [])].map(({ href, label, icon }) => {
                     const active = pathname === href;
                     return (
                         <Link

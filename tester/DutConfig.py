@@ -1,0 +1,338 @@
+"""Support for the DUT editor: load, validate and save duts.json, and discover test classes."""
+import ast
+import copy
+import hashlib
+import inspect
+import json as std_json
+import os
+import pathlib
+from importlib import import_module
+from numbers import Number
+
+import pyjson5 as json
+
+from .StationConfig import write_json_file
+from .TestCase import TestCase
+
+# Marks a suite that is stored in its own file (a ``{"path": ...}`` entry in duts.json)
+FILE_KEY = '_file'
+
+# Framework base classes and the result type their test cases produce
+RESULT_TYPE_BASES = {
+    'NumericTestCase': 'numeric',
+    'StringTestCase': 'string',
+    'BoolTestCase': 'bool',
+    'PassFailTestCase': 'passfail',
+    'Numeric2dTestCase': 'numeric2d',
+}
+_SKIP_DIRS = {'__pycache__', 'node_modules', 'build', 'dist', 'venv', '.venv', 'env', 'site-packages'}
+_MAX_SCAN_FILES = 500
+
+
+def file_hash(path) -> str:
+    with open(path, 'rb') as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def uses_json5(path) -> bool:
+    """True when the file needs JSON5 (comments, trailing commas…) — that formatting is lost on save."""
+    try:
+        std_json.loads(pathlib.Path(path).read_text(encoding='utf-8-sig'))
+        return False
+    except ValueError:
+        return True
+
+
+def load_dut_config(duts_file) -> dict:
+    """Read duts.json, inlining suites stored in external files (marked with ``_file``)."""
+    with open(duts_file, 'r', encoding='utf-8-sig') as f:
+        data = json.load(f)
+    for dut in data.get('duts', []):
+        suites = []
+        for ts in dut.get('testsuites', []):
+            if isinstance(ts, dict) and ts.get('path'):
+                with open(ts['path'], 'r', encoding='utf-8-sig') as f:
+                    inline = json.load(f)
+                inline[FILE_KEY] = ts['path']
+                suites.append(inline)
+            else:
+                suites.append(ts)
+        dut['testsuites'] = suites
+    return data
+
+
+def split_external_suites(data: dict):
+    """Return (duts.json content, {path: suite}) — external suites become ``{"path": ...}`` entries again."""
+    data = copy.deepcopy(data)
+    files = {}
+    for dut in data.get('duts', []):
+        for i, ts in enumerate(dut.get('testsuites', [])):
+            if isinstance(ts, dict) and ts.get(FILE_KEY):
+                path = ts.pop(FILE_KEY)
+                files[path] = ts
+                dut['testsuites'][i] = {'path': path}
+    return data, files
+
+
+def write_dut_config(duts_file, data: dict) -> list:
+    """Write duts.json and any external suite files. Returns [(path, backup_path_or_None)].
+
+    On failure every file already written is restored before the exception propagates.
+    """
+    main, files = split_external_suites(data)
+    written = []
+    try:
+        for path, suite in files.items():
+            written.append((str(path), write_json_file(path, suite)))
+        written.append((str(duts_file), write_json_file(duts_file, main)))
+    except BaseException:
+        restore_backups(written)
+        raise
+    return written
+
+
+def restore_backups(written: list):
+    for path, backup in reversed(written):
+        if backup:
+            pathlib.Path(path).write_bytes(pathlib.Path(backup).read_bytes())
+
+
+# ── Validation ────────────────────────────────────────────────────────────────
+
+def _suite_ref_name(ref):
+    if isinstance(ref, str):
+        return ref
+    if isinstance(ref, dict):
+        return ref.get('testsuite', ref.get('name'))
+    return None
+
+
+def _check_retry(obj, path, errors):
+    retry = obj.get('retry', 0)
+    if retry is not None and (isinstance(retry, bool) or not isinstance(retry, int) or retry < 0):
+        errors.append({'path': path, 'message': f"retry must be a non-negative integer, got {retry!r}"})
+    delay = obj.get('retry_delay', 0)
+    if delay is not None and (isinstance(delay, bool) or not isinstance(delay, Number) or delay < 0):
+        errors.append({'path': path, 'message': f"retry_delay must be a non-negative number, got {delay!r}"})
+
+
+def _check_class(module, name, path, label, errors, testcase=True):
+    if not module:
+        errors.append({'path': path, 'message': f"{label}: no module specified"})
+        return
+    try:
+        mod = import_module(module)
+    except Exception as e:
+        errors.append({'path': path, 'message': f"{label}: cannot import module '{module}': {type(e).__name__}: {e}"})
+        return
+    cls = getattr(mod, name, None)
+    if cls is None:
+        errors.append({'path': path, 'message': f"{label}: class '{name}' not found in module '{module}'"})
+    elif testcase and not (inspect.isclass(cls) and issubclass(cls, TestCase)):
+        errors.append({'path': path, 'message': f"{label}: '{module}.{name}' is not a TestCase"})
+
+
+def _check_name(obj, path, kind, seen, errors):
+    name = str(obj.get('name', '') or '').strip()
+    if not name:
+        errors.append({'path': path, 'message': f"{kind} name is empty"})
+    elif name in seen:
+        errors.append({'path': path, 'message': f"Duplicate {kind.lower()} name '{name}'"})
+    seen.add(name)
+    return name
+
+
+def validate_dut_config(data) -> list:
+    """Check a duts.json structure; returns [{'path': [...], 'message': str}] (empty when valid).
+
+    ``path`` addresses the offending item, e.g. ``['duts', 0, 'testsuites', 2, 'testcases', 1]``.
+    Every module/class referenced is imported, so a returned empty list means the
+    configuration will load.
+    """
+    errors = []
+    if not isinstance(data, dict) or not isinstance(data.get('duts'), list) or not data['duts']:
+        return [{'path': [], 'message': 'The configuration must contain at least one DUT'}]
+    dut_names = set()
+    for di, dut in enumerate(data['duts']):
+        p = ['duts', di]
+        _check_name(dut, p, 'DUT', dut_names, errors)
+        for hook in ('setup', 'cleanup'):
+            if dut.get(hook):
+                _check_class(dut.get('module'), dut[hook], p, f"DUT {hook}", errors)
+
+        suite_names = set()
+        for si, ts in enumerate(dut.get('testsuites', [])):
+            sp = p + ['testsuites', si]
+            sname = _check_name(ts, sp, 'Suite', suite_names, errors)
+            if not ts.get('module'):
+                errors.append({'path': sp, 'message': f"Suite '{sname}': module is required"})
+            for hook in ('setup', 'cleanup'):
+                if ts.get(hook):
+                    _check_class(ts.get('module'), ts[hook], sp, f"Suite '{sname}' {hook}", errors)
+            _check_retry(ts, sp, errors)
+            for ti, tc in enumerate(ts.get('testcases', [])):
+                tp = sp + ['testcases', ti]
+                tname = str(tc.get('name', '') or '').strip()
+                if not tname:
+                    errors.append({'path': tp, 'message': "Test case name is empty"})
+                if not tc.get('test'):
+                    errors.append({'path': tp, 'message': f"Test case '{tname}': test class is required"})
+                else:
+                    _check_class(tc.get('module') or ts.get('module'), tc['test'], tp,
+                                 f"Test case '{tname}'", errors)
+                tol = tc.get('tolerance') or {}
+                lo, hi = tol.get('min'), tol.get('max')
+                if isinstance(lo, Number) and isinstance(hi, Number) and lo > hi:
+                    errors.append({'path': tp, 'message': f"Test case '{tname}': min is greater than max"})
+                _check_retry(tc, tp, errors)
+
+        programs = dut.get('programs', [])
+        if not programs:
+            errors.append({'path': p, 'message': f"DUT '{dut.get('name', '')}' has no programs"})
+        prog_names = set()
+        for pi, prog in enumerate(programs):
+            pp = p + ['programs', pi]
+            pname = _check_name(prog, pp, 'Program', prog_names, errors)
+            sn = prog.get('sn_generator')
+            if sn:
+                _check_class(sn.get('module'), sn.get('test'), pp + ['sn_generator'],
+                             f"Program '{pname}' SN generator", errors)
+            _check_retry(prog, pp, errors)
+            for ri, ref in enumerate(prog.get('testsuites', [])):
+                rp = pp + ['testsuites', ri]
+                target = _suite_ref_name(ref)
+                if target not in suite_names:
+                    errors.append({'path': rp, 'message': f"Program '{pname}' references unknown suite '{target}'"})
+                if isinstance(ref, dict):
+                    reps = ref.get('reps', 1)
+                    if isinstance(reps, bool) or not isinstance(reps, int) or reps < 1:
+                        errors.append({'path': rp, 'message': f"reps must be a positive integer, got {reps!r}"})
+                    _check_retry(ref, rp, errors)
+    return errors
+
+
+# ── Test class discovery ──────────────────────────────────────────────────────
+
+def result_type_of(cls) -> str:
+    try:
+        attr = getattr(cls, 'result_class')
+        rc = attr.fget(None) if isinstance(attr, property) else attr(None)
+        rt = getattr(rc, 'result_type', None)
+    except Exception:
+        rt = None
+    if rt == 'none':
+        return 'passfail'
+    return rt or 'custom'
+
+
+def referenced_modules(data) -> dict:
+    """{module: {class names}} for every class referenced by a duts.json structure."""
+    refs = {}
+
+    def add(module, name):
+        if module and name:
+            refs.setdefault(module, set()).add(name)
+
+    for dut in (data or {}).get('duts', []):
+        for hook in ('setup', 'cleanup'):
+            add(dut.get('module'), dut.get(hook))
+        for ts in dut.get('testsuites', []):
+            if not isinstance(ts, dict):
+                continue
+            for hook in ('setup', 'cleanup'):
+                add(ts.get('module'), ts.get(hook))
+            for tc in ts.get('testcases', []):
+                add(tc.get('module') or ts.get('module'), tc.get('test'))
+        for prog in dut.get('programs', []):
+            sn = prog.get('sn_generator') or {}
+            add(sn.get('module'), sn.get('test'))
+    return refs
+
+
+def _imported_classes(module, referenced_names) -> dict:
+    try:
+        mod = import_module(module)
+    except Exception:
+        return {}
+    classes = {}
+    for name, obj in vars(mod).items():
+        if (inspect.isclass(obj) and issubclass(obj, TestCase) and not inspect.isabstract(obj)
+                and (obj.__module__ == mod.__name__ or name in referenced_names)):
+            classes[name] = result_type_of(obj)
+    return classes
+
+
+def _scan_sources(base_dir) -> dict:
+    """Find TestCase subclasses in .py files below ``base_dir`` without importing them.
+
+    Importing arbitrary files could run their module-level code (e.g. start a tester),
+    so unreferenced modules are inspected with ``ast`` only.
+    """
+    base_dir = pathlib.Path(base_dir)
+    parsed = {}  # module -> {class: (base names, defines _execute)}
+    count = 0
+    for root, dirs, files in os.walk(base_dir):
+        dirs[:] = [d for d in dirs if not d.startswith('.') and d not in _SKIP_DIRS]
+        for fn in files:
+            if not fn.endswith('.py') or fn == '__init__.py':
+                continue
+            count += 1
+            if count > _MAX_SCAN_FILES:
+                break
+            rel = pathlib.Path(root, fn).relative_to(base_dir).with_suffix('')
+            if not all(part.isidentifier() for part in rel.parts):
+                continue
+            try:
+                tree = ast.parse(pathlib.Path(root, fn).read_text(encoding='utf-8-sig'))
+            except Exception:
+                continue
+            classes = {}
+            for node in tree.body:
+                if isinstance(node, ast.ClassDef):
+                    bases = [b.id if isinstance(b, ast.Name) else b.attr if isinstance(b, ast.Attribute) else None
+                             for b in node.bases]
+                    executes = any(isinstance(n, ast.FunctionDef) and n.name == '_execute' for n in node.body)
+                    classes[node.name] = ([b for b in bases if b], executes)
+            if classes:
+                parsed['.'.join(rel.parts)] = classes
+
+    # Resolve result types through (possibly cross-file) inheritance chains by class name
+    types = dict(RESULT_TYPE_BASES)
+    concrete = set()
+    changed = True
+    while changed:
+        changed = False
+        for classes in parsed.values():
+            for name, (bases, executes) in classes.items():
+                base_type = next((types[b] for b in bases if b in types), None)
+                if base_type and name not in types:
+                    types[name] = base_type
+                    changed = True
+                if base_type and name not in concrete and (executes or any(b in concrete for b in bases)):
+                    concrete.add(name)
+                    changed = True
+
+    catalog = {}
+    for module, classes in parsed.items():
+        found = {n: types[n] for n in classes if n in concrete and n not in RESULT_TYPE_BASES}
+        if found:
+            catalog[module] = found
+    return catalog
+
+
+def discover_test_classes(base_dir, data=None) -> dict:
+    """{module: {class: result_type}} of test classes usable in duts.json.
+
+    Modules referenced by the configuration are imported and inspected exactly; other
+    ``.py`` files below ``base_dir`` (the duts.json folder) are found by static analysis,
+    with module names relative to that folder.
+    """
+    catalog = {}
+    for module, names in referenced_modules(data).items():
+        classes = _imported_classes(module, names)
+        if classes:
+            catalog[module] = classes
+    if base_dir:
+        for module, classes in _scan_sources(base_dir).items():
+            catalog.setdefault(module, classes)
+    return {m: dict(sorted(c.items())) for m, c in sorted(catalog.items())}

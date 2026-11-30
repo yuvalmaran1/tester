@@ -63,6 +63,20 @@ The **Danger Zone** section at the bottom of the admin panel has a **Clear Datab
 
 ---
 
+## DUT Editor (`/dut-editor`)
+
+An admin-only page (a **DUT Editor** entry appears in the sidebar for admins) for editing `duts.json` as a tree.
+
+- **Left — tree.** DUT → setup/cleanup, the **Test Suites** library (suite → setup, test cases, cleanup) and **Programs** (program → SN generator, suite references). Icons show the item type; test cases are iconed by their result type (Numeric, String, Bool, Pass/Fail, Numeric 2D). Badges mark `abortonfailure` (STOP), `infoonly` (INFO), `skip` (SKIP), retries (↻n), repetitions (×n), attribute overrides, admin-only programs and suites stored in their own file (FILE). An amber dot marks unsaved changes, a red/amber `!` validation errors/warnings. The filter box searches names, classes and modules.
+- **Top bar.** **Add ▾** (context-aware: test case / setup / cleanup in a suite, suite reference / SN generator in a program, suite / program / DUT), Duplicate, Delete, Move up/down, Undo/Redo, Expand/Collapse all. The same actions are on the right-click menu. Shortcuts: Ctrl+Z / Ctrl+Y, Ctrl+D, Del, Alt+↑/↓, arrow keys to navigate and expand/collapse.
+- **Drag & drop.** Drag test cases to reorder them or move them to another suite; drag suites, programs, suite references and DUTs to reorder them. Dropping a **library suite onto a program** adds a reference to it (the suite stays in the library). Hold **Ctrl** to copy instead of move. Invalid targets are highlighted red.
+- **Right — editor.** A form for the selected item. Test case classes are picked from the classes the backend discovers; the class's result type selects the limits editor (min/max with a range preview, expected string/bool, per-point 2D limits or raw JSON for custom result types). Attribute tables show inherited attributes in italics. Renaming a suite updates every program reference to it. Every item has a **Notes** field, saved as `"_comment"`.
+- **Saving.** Edits are a draft until **Save & Apply**. Errors (unknown class, duplicate names, missing suite, min > max, …) block saving; the status bar counts errors/warnings and clicking it jumps to them. The backend re-validates by importing every class and building every program, keeps a timestamped backup of `duts.json` (and of any suite file), writes the new file(s), reloads the DUTs and logs the change. The new config hash applies to following runs. **Import…/Export** load or download a `duts.json` into/from the draft.
+
+The editor is read-only while a run is in progress, and when the tester builds its DUTs in code (`populate_duts()` overridden). Saving is refused if `duts.json` was changed on disk after the editor loaded it. Saving writes plain JSON: `//` comments of a JSON5 file are not kept (the dialog warns about this and the original stays in the backup) — use the Notes fields instead.
+
+---
+
 ## Dashboard (`/`)
 
 The main operator screen. Used to configure and run tests, and monitor live results.

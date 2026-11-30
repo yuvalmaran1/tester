@@ -191,6 +191,11 @@ def serialize_station_config(cfg: StationConfig, merged: dict) -> dict:
 
 def write_station_file(path, data: dict) -> Optional[str]:
     """Atomically replace station.json, keeping a timestamped backup. Returns the backup path."""
+    return write_json_file(path, data)
+
+
+def write_json_file(path, data) -> Optional[str]:
+    """Atomically replace a JSON file, keeping a timestamped backup. Returns the backup path."""
     path = pathlib.Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     backup = None

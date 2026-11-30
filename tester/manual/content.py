@@ -107,6 +107,10 @@ The **Station Settings** section shows the settings of this station (see the *St
 ## Admin-only programs
 
 Some programs (for example calibration) can only be run by administrators; they are not shown to other operators.
+
+## DUT Editor
+
+Administrators also see a **DUT Editor** entry in the side bar. It shows the products (DUTs), their test suites, test cases and programs as a tree on the left; select an item to change it on the right. Use the **Add**, delete and move buttons above the tree, or drag items to reorder them — drag a test suite onto a program to add it to that program. Changes are only used after **Save & Apply**, which checks the configuration, keeps a backup of the previous one and reloads the programs. Items with a red mark have errors that must be fixed first. The editor cannot be used while a test is running.
 """
 
 TROUBLESHOOTING = """\

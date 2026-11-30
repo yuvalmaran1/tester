@@ -24,6 +24,10 @@ from .TestCase import TestCase
 from .TestLogger import TestLogger
 from .TestUtil import AbortRunException, TestDialog, TestAttachment
 from .Dut import Dut
+from .DutConfig import (
+    discover_test_classes, file_hash, load_dut_config, restore_backups, uses_json5,
+    validate_dut_config, write_dut_config,
+)
 from .RunExecutor import RunExecutorMixin
 from .StateManager import StateManagerMixin
 from .Operator import hash_password, verify_password
@@ -123,6 +127,9 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self.interface.save_station_config_handler = self._save_station_config_handler
         self.interface.retry_init_handler = self._retry_init_handler
         self.interface.set_serial_handler = self._set_serial_handler
+        self.interface.get_dut_config_handler = self._get_dut_config_handler
+        self.interface.get_test_catalog_handler = self._get_test_catalog_handler
+        self.interface.save_dut_config_handler = self._save_dut_config_handler
         self._generate_state()
         self.select_dut(next(iter(self.duts)).name)
         self.select_program(next(iter(self.active_dut.programs)).name)
@@ -760,6 +767,110 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         Called before hardware is re-initialized after the station configuration changes.
         """
         pass
+
+    # ── DUT configuration editor ─────────────────────────────────────────────
+
+    def _duts_editable(self) -> bool:
+        """duts.json can only be edited when DUTs are built from it (populate_duts not overridden)."""
+        return type(self).populate_duts is Tester.populate_duts
+
+    def _get_dut_config_handler(self):
+        if not self._is_admin():
+            return
+        path = self.config.duts_file
+        payload = {
+            'editable': self._duts_editable(),
+            'running': self.running,
+            'file': str(pathlib.Path(path).resolve()),
+            'config': None,
+            'config_hash': '',
+            'json5': False,
+            'error': None,
+        }
+        if not payload['editable']:
+            payload['error'] = ('DUTs are defined in code (populate_duts() is overridden), '
+                                'so duts.json cannot be edited here.')
+        try:
+            payload['config_hash'] = file_hash(path)
+            payload['json5'] = uses_json5(path)
+            payload['config'] = load_dut_config(path)
+        except Exception as e:
+            payload['error'] = f"Failed to read {path}: {e}"
+        self.interface.reply_event(TesterRequest.DutConfig.value, payload)
+
+    def _get_test_catalog_handler(self):
+        if not self._is_admin():
+            return
+        try:
+            data = load_dut_config(self.config.duts_file)
+        except Exception:
+            data = None
+        catalog = discover_test_classes(self.duts_path, data)
+        self.interface.reply_event(TesterRequest.TestCatalog.value, catalog)
+
+    def _save_dut_config_handler(self, data):
+        def result(success, error=None, errors=None, **extra):
+            self.interface.reply_event(TesterRequest.SaveDutConfigResult.value, {
+                'success': success, 'error': error, 'errors': errors or [], **extra,
+            })
+
+        if not self._is_admin():
+            return result(False, 'Admin access required')
+        if not self._duts_editable():
+            return result(False, 'DUTs are defined in code and cannot be edited')
+        config = (data or {}).get('config')
+        if not isinstance(config, dict):
+            return result(False, 'No configuration received')
+
+        with self._run_state_lock:
+            if self.running:
+                return result(False, 'Cannot change the DUT configuration while a run is in progress')
+            if self.station_busy:
+                return result(False, 'The tester is busy applying a configuration')
+            # Blocks run() until the new configuration is fully applied
+            self.station_busy = True
+        try:
+            self._save_dut_config(config, (data or {}).get('config_hash'), result)
+        finally:
+            self.station_busy = False
+            self._update_tester()
+
+    def _save_dut_config(self, config, base_hash, result):
+        path = self.config.duts_file
+        if base_hash and os.path.isfile(path) and file_hash(path) != base_hash:
+            return result(False, 'duts.json was changed on disk after the editor loaded it. '
+                                 'Reload the editor to get the latest version.', conflict=True)
+
+        errors = validate_dut_config(config)
+        if errors:
+            return result(False, 'The configuration has errors', errors)
+        try:
+            # Dry run: builds every DUT/program exactly as a reload would (from_dict mutates its input)
+            self.populate_duts(copy.deepcopy(config))
+        except Exception as e:
+            msg = f"{type(e).__name__}: {e}"
+            return result(False, f'The configuration could not be loaded: {msg}', [{'path': [], 'message': msg}])
+
+        try:
+            written = write_dut_config(path, config)
+        except Exception as e:
+            self.logger.error(f"Failed to write DUT configuration: {e}")
+            return result(False, f'Failed to write the DUT configuration: {e}')
+
+        try:
+            self._rebuild_duts()
+        except Exception as e:
+            self.logger.error(f"Reloading the new DUT configuration failed, restoring the previous one: {e}")
+            restore_backups(written)
+            self._rebuild_duts()
+            return result(False, f'Reloading the new configuration failed ({type(e).__name__}: {e}); '
+                                 'the previous configuration was restored.')
+
+        user = self.current_operator['username'] if self.current_operator else 'unknown'
+        backups = [b for _, b in written if b]
+        self.logger.warning(f"DUT configuration updated by '{user}'"
+                            + (f" (backup: {', '.join(backups)})" if backups else ''))
+        result(True, backups=backups, config_hash=self.config_hash)
 
     @abstractmethod
     def _init(self, station_config: StationConfig) -> dict:

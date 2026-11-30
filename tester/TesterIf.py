@@ -69,6 +69,12 @@ class TesterRequest(Enum):
     RetryInit = "retry_init"
     SetSerial = "set_serial"
     SerialNumber = "serial_number"
+    GetDutConfig = "get_dut_config"
+    DutConfig = "dut_config"
+    GetTestCatalog = "get_test_catalog"
+    TestCatalog = "test_catalog"
+    SaveDutConfig = "save_dut_config"
+    SaveDutConfigResult = "save_dut_config_result"
 
 class TesterIf:
     def __init__(self, ssl_cert_file=None, ssl_key_file=None) -> None:
@@ -112,6 +118,9 @@ class TesterIf:
         self.save_station_config_handler = None
         self.retry_init_handler = None
         self.set_serial_handler = None
+        self.get_dut_config_handler = None
+        self.get_test_catalog_handler = None
+        self.save_dut_config_handler = None
         self.register_request('connect', self._connect_handler)
         self.register_request('disconnect', self._disconnect_handler)
         self.register_request(TesterRequest.StartRun.value, self._start_run_handler)
@@ -135,6 +144,9 @@ class TesterIf:
         self.register_request(TesterRequest.SaveStationConfig.value, self._save_station_config_handler)
         self.register_request(TesterRequest.RetryInit.value, self._retry_init_handler)
         self.register_request(TesterRequest.SetSerial.value, self._set_serial_handler)
+        self.register_request(TesterRequest.GetDutConfig.value, self._get_dut_config_handler)
+        self.register_request(TesterRequest.GetTestCatalog.value, self._get_test_catalog_handler)
+        self.register_request(TesterRequest.SaveDutConfig.value, self._save_dut_config_handler)
         self._add_endpoints()
         log_handler = SocketLogHandler(self)
         log_handler.setFormatter(TestLogger._fmt)
@@ -159,6 +171,7 @@ class TesterIf:
         self._add_endpoint(endpoint='/results', endpoint_name='/results', handler=self.results_handler)
         self._add_endpoint(endpoint='/test-query', endpoint_name='/test-query', handler=self.test_query_handler)
         self._add_endpoint(endpoint='/admin', endpoint_name='/admin', handler=self.admin_handler)
+        self._add_endpoint(endpoint='/dut-editor', endpoint_name='/dut-editor', handler=self.dut_editor_handler)
         self._add_endpoint(endpoint='/manifest.json', endpoint_name='/manifest.json', handler=self.manifest_handler)
         self._add_endpoint(endpoint='/favicon.ico', endpoint_name='/favicon.ico', handler=self.favicon_handler)
         self._add_endpoint(endpoint='/<path:path>', endpoint_name='/<path:path>', handler=self.file_handler)
@@ -205,6 +218,9 @@ class TesterIf:
 
     def admin_handler(self):
         return render_template("admin.html")
+
+    def dut_editor_handler(self):
+        return render_template("dut-editor.html")
 
     def favicon_handler(self):
         return send_from_directory(FRONTEND_BUILD_PATH, 'icon.svg', mimetype='image/svg+xml')
@@ -441,6 +457,18 @@ class TesterIf:
     def _set_serial_handler(self, data):
         if self.set_serial_handler:
             self.set_serial_handler(data)
+
+    def _get_dut_config_handler(self, data=None):
+        if self.get_dut_config_handler:
+            self.get_dut_config_handler()
+
+    def _get_test_catalog_handler(self, data=None):
+        if self.get_test_catalog_handler:
+            self.get_test_catalog_handler()
+
+    def _save_dut_config_handler(self, data=None):
+        if self.save_dut_config_handler:
+            self.save_dut_config_handler(data)
 
 
 class SocketLogHandler(StreamHandler):
