@@ -10,4 +10,5 @@ from .TestSuite import TestSuite
 from .TestReport import TestReport
 from .TesterConfig import TesterConfig
 from .StationConfig import StationConfig
+from .ManualControl import ManualControl, manual_action, manual_console, manual_reading
 from .database import DatabaseFactory, DatabaseInterface, SQLiteDatabase, PostgreSQLDatabase

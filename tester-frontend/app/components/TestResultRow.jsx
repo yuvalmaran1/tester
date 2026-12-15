@@ -14,7 +14,7 @@ const RESULT_META = {
 };
 const DEFAULT_META = { color: 'var(--text-secondary)', bg: 'rgba(139,158,176,0.08)', border: 'rgba(139,158,176,0.2)', label: '—' };
 
-export default function TestResultRow({ row, active, testCases = [], onExecuteChange, disabled = false }) {
+export default function TestResultRow({ row, active, testCases = [], onExecuteChange, disabled = false, disabledReason }) {
     const [showPlot, setShowPlot] = React.useState(false);
     const [plotData, setPlotData] = React.useState({});
     const myRef = React.useRef(null);
@@ -81,16 +81,18 @@ export default function TestResultRow({ row, active, testCases = [], onExecuteCh
                 <TableCell align="center" sx={{ width: 64, opacity: (disabled || suiteUnchecked) ? 0.4 : 1 }}>
                     {testCase ? (
                         <Tooltip title={
-                            disabled ? 'Cannot change while running' :
+                            disabled ? (disabledReason || 'Cannot change while running') :
                                 suiteUnchecked ? 'Suite disabled' :
                                     testCase.execute ? 'Skip this test' : 'Enable this test'
                         }>
-                            <Checkbox
-                                size="small"
-                                checked={testCase.execute && !suiteUnchecked}
-                                onChange={(e) => handleExecuteChange(e.target.checked)}
-                                disabled={disabled || suiteUnchecked}
-                            />
+                            <span>
+                                <Checkbox
+                                    size="small"
+                                    checked={testCase.execute && !suiteUnchecked}
+                                    onChange={(e) => handleExecuteChange(e.target.checked)}
+                                    disabled={disabled || suiteUnchecked}
+                                />
+                            </span>
                         </Tooltip>
                     ) : (
                         <span style={{ color: 'var(--border)' }}>—</span>

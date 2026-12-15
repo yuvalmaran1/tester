@@ -5,8 +5,8 @@ import { IconButton, Tooltip } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import Image from 'next/image';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
 import { useConnection } from '../contexts/ConnectionContext';
 import { socket } from '../socket';
 import LoginDialog from './LoginDialog';
@@ -61,6 +61,93 @@ const ADMIN_NAV = [
     },
 ];
 
+function ManualControlsNav({ controls, pathname, theme }) {
+    const searchParams = useSearchParams();
+    const isControlsPage = pathname === '/controls';
+    const activeDevice = isControlsPage ? (searchParams.get('device') || controls[0]?.id) : null;
+    const [open, setOpen] = useState(true);
+
+    useEffect(() => {
+        if (isControlsPage) setOpen(true);
+    }, [isControlsPage]);
+
+    if (!controls || controls.length === 0) return null;
+
+    return (
+        <div className="pt-1">
+            <button
+                type="button"
+                onClick={() => setOpen((prev) => !prev)}
+                className="flex items-center justify-between w-full px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150"
+                style={{
+                    color: isControlsPage ? theme.palette.text.primary : theme.palette.text.secondary,
+                    backgroundColor: isControlsPage && !open ? alpha(theme.palette.primary.main, 0.12) : 'transparent',
+                    borderLeft: isControlsPage && !open ? `2px solid ${theme.palette.primary.main}` : '2px solid transparent',
+                    borderTop: 'none',
+                    borderRight: 'none',
+                    borderBottom: 'none',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                }}
+            >
+                <span className="flex items-center gap-3">
+                    <span style={{ color: isControlsPage ? theme.palette.primary.main : theme.palette.text.secondary }}>
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                                d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+                        </svg>
+                    </span>
+                    Manual Control
+                </span>
+                <svg
+                    className="w-3.5 h-3.5 transition-transform duration-150"
+                    style={{
+                        transform: open ? 'rotate(90deg)' : 'rotate(0deg)',
+                        color: theme.palette.text.secondary,
+                    }}
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                >
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                </svg>
+            </button>
+            {open && (
+                <div className="mt-1 ml-4 pl-2 space-y-0.5" style={{ borderLeft: `1px solid ${theme.palette.divider}` }}>
+                    {controls.map((ctrl) => {
+                        const active = isControlsPage && activeDevice === ctrl.id;
+                        return (
+                            <Link
+                                key={ctrl.id}
+                                href={`/controls?device=${encodeURIComponent(ctrl.id)}`}
+                                className="flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition-all duration-150"
+                                style={{
+                                    color: active ? theme.palette.text.primary : theme.palette.text.secondary,
+                                    backgroundColor: active ? alpha(theme.palette.primary.main, 0.14) : 'transparent',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                }}
+                                title={ctrl.description || ctrl.name}
+                            >
+                                <span
+                                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                                    style={{
+                                        backgroundColor: active ? theme.palette.primary.main : theme.palette.text.disabled,
+                                    }}
+                                />
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {ctrl.name}
+                                </span>
+                            </Link>
+                        );
+                    })}
+                </div>
+            )}
+        </div>
+    );
+}
+
 export default function Sidebar() {
     const theme = useTheme();
     const { mode, toggleColorMode } = useColorMode();
@@ -72,6 +159,7 @@ export default function Sidebar() {
     const [companyName, setCompanyName] = useState('');
     const [hasCompanyLogo, setHasCompanyLogo] = useState(false);
     const [hasManual, setHasManual] = useState(false);
+    const [manualControls, setManualControls] = useState([]);
     const [setup, setSetup] = useState(null);
 
     useEffect(() => {
@@ -80,6 +168,7 @@ export default function Sidebar() {
             if ('company_name' in tester) setCompanyName(tester.company_name || '');
             if ('company_logo' in tester) setHasCompanyLogo(Boolean(tester.company_logo));
             if ('has_manual' in tester) setHasManual(Boolean(tester.has_manual));
+            if ('manual_controls' in tester) setManualControls(Array.isArray(tester.manual_controls) ? tester.manual_controls : []);
             if ('setup_required' in tester) {
                 setSetup(tester.setup_required ? {
                     reason: tester.setup_reason,
@@ -109,7 +198,7 @@ export default function Sidebar() {
 
     const handleLogout = () => {
         socket.emit('logout');
-        if (pathname?.startsWith('/admin') || pathname?.startsWith('/dut-editor')) router.push('/');
+        if (pathname?.startsWith('/admin') || pathname?.startsWith('/dut-editor') || pathname?.startsWith('/controls')) router.push('/');
     };
 
     return (
@@ -154,8 +243,8 @@ export default function Sidebar() {
                 </div>
             </div>
 
-            {/* Nav links */}
-            <nav className="flex-1 px-3 py-4 space-y-1">
+                {/* Nav links */}
+            <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
                 {[...NAV, ...(operator?.role === 'admin' ? ADMIN_NAV : [])].map(({ href, label, icon }) => {
                     const active = pathname === href;
                     return (
@@ -174,6 +263,9 @@ export default function Sidebar() {
                         </Link>
                     );
                 })}
+                <Suspense fallback={null}>
+                    <ManualControlsNav controls={manualControls} pathname={pathname} theme={theme} />
+                </Suspense>
                 {hasManual && (
                     <a
                         href="/manual"
