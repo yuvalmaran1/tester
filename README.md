@@ -168,7 +168,8 @@ Open `http://localhost:5050` — select the DUT, select the program, press **Run
 | [User Guide](doc/user-guide.md) | Subclassing Tester, `duts.json` reference, writing test cases |
 | [Test Result Types](doc/test-result-types.md) | All five result types with full examples |
 | [Utilities](doc/utilities.md) | Dialogs, file attachments, comments, logging |
-| [User Interface](doc/ui.md) | Dashboard, run history, and test query views |
+| [User Interface](doc/ui.md) | Dashboard, manual controls, run history, and test query views |
+| [Manual Instrument Control](doc/manual-control.md) | Plugin API for operating ATE drivers manually from the web UI and REST API |
 | [Reports](doc/reports.md) | Generating HTML reports and what they contain |
 | [Windows Installer](doc/installer.md) | Packaging a tester as an offline installer with a launcher window and PDF user manual; release workflow |
 | [Architecture](doc/architecture.md) | Class hierarchy, state management, database, frontend |

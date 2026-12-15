@@ -32,6 +32,11 @@ from instruments.simulated_instruments import (
     SimulatedDUT,
     SimulatedReferenceSensor,
 )
+from instruments.manual_controls import (
+    SimulatedPsuControl,
+    SimulatedDmmControl,
+    SimulatedDutControl,
+)
 
 
 # ── Station configuration ──────────────────────────────────────────────────────
@@ -111,13 +116,24 @@ class SensorBoardTester(Tester):
             "psu": f"SimulatedPSU @ {station_config.psu_address}",
             "dmm": "SimulatedDMM SN-DMM-0001 (cal. due 2027-06-30)",
         })
+        psu = SimulatedPSU(ip=station_config.psu_address)
+        dmm = SimulatedDMM()
+        dut = SimulatedDUT(port=station_config.dut_port)
+        reference = SimulatedReferenceSensor(
+            reference_temp=station_config.reference_temp
+        )
+
+        # Register manual control panels so admins can operate each instrument
+        # directly from the sidebar's Manual Control menu.
+        self.register_manual_control(SimulatedPsuControl(psu))
+        self.register_manual_control(SimulatedDmmControl(dmm))
+        self.register_manual_control(SimulatedDutControl(dut))
+
         return SensorBoardAssets(
-            psu       = SimulatedPSU(ip=station_config.psu_address),
-            dmm       = SimulatedDMM(),
-            dut       = SimulatedDUT(port=station_config.dut_port),
-            reference = SimulatedReferenceSensor(
-                            reference_temp=station_config.reference_temp
-                        ),
+            psu=psu,
+            dmm=dmm,
+            dut=dut,
+            reference=reference,
         )
 
 

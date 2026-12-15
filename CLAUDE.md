@@ -124,6 +124,7 @@ Next.js 13 App Router with `output: 'export'` (static export). All pages are cli
 - `/test-query` (`app/test-query/page.jsx`) — cross-run test result query and histogram
 - `/admin` (`app/admin/page.jsx`) — operators, station settings, clear database (admin only)
 - `/dut-editor` (`app/dut-editor/page.jsx`) — tree editor for `duts.json` (admin only). Pure logic (duts.json ↔ model, drop rules, validation) lives in `components/dut-editor/treeModel.js`; the backend side (class discovery, validation, save with backup) is `tester/DutConfig.py` plus the `get_dut_config` / `get_test_catalog` / `save_dut_config` handlers in `Tester`
+- `/controls` (`app/controls/page.jsx`) — schema-driven manual instrument control UI (`?device=<id>`), backed by `tester/ManualControl.py` and `/api/controls*` endpoints (admin only by default)
 
 New pages also need a Flask route in `TesterIf._add_endpoints()` that renders the exported `<page>.html`.
 

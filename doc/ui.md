@@ -77,6 +77,21 @@ The editor is read-only while a run is in progress, and when the tester builds i
 
 ---
 
+## Manual Control (`/controls`)
+
+When a tester registers one or more [`ManualControl`](manual-control.md) plugins in `_init()`, a collapsible **Manual Control** section appears in the sidebar with a sub-button for each component visible to the current operator (admin-only by default).
+
+Selecting a component opens `/controls?device=<id>`, which renders:
+
+- **Group tabs** (when the component organizes readings/actions into groups)
+- **Live Readings** — metric cards with engineering units, a **Refresh** button, and an **Auto-refresh** toggle
+- **Actions** — schema-driven JSONForms inputs, optional confirmation dialogs for dangerous operations, and formatted results (scalar, key/value table, or JSON)
+- **Raw Console** — optional interactive command/reply log for SCPI, serial, or RTT consoles
+
+All manual controls are automatically disabled while a test run is in progress. See [Manual Instrument Control](manual-control.md) for how to register your drivers.
+
+---
+
 ## Dashboard (`/`)
 
 The main operator screen. Used to configure and run tests, and monitor live results.
@@ -85,7 +100,7 @@ The main operator screen. Used to configure and run tests, and monitor live resu
 
 At the top of the page:
 
-**DUT image and selectors** — The active DUT image is shown beside drop-downs for choosing the device type and test program. The framework placeholder is used when the DUT has no image. Both selectors are disabled while a run is in progress.
+**DUT image and selectors** — The active DUT image is shown beside drop-downs for choosing the device type and test program. Clicking the DUT thumbnail opens a full-size image overlay. The framework placeholder is used when the DUT has no image. Both selectors are disabled while a run is in progress.
 
 **Unit Serial Number** — Programs without a serial-number generator accept a scanned or manually entered serial number. When an administrator is logged in and the program has no configured default, the field uses `0000` as a development placeholder. Operators must still enter the real unit serial number.
 
@@ -105,7 +120,7 @@ Below the control bar, a table shows one row per test case in the current progra
 
 | Column | Description |
 |---|---|
-| **Run** (checkbox) | Enable or disable this test case. Toggling a setup/cleanup also enables/disables all tests in that suite. Grey while a run is active. |
+| **Run** (checkbox) | Admin-only. Enable or disable this test case. Toggling a setup/cleanup also enables/disables all tests in that suite. Disabled for non-admin operators and while a run is active. |
 | **Time** | Elapsed time from run start when the test completed. Blank until the test executes. |
 | **Suite** | The test suite this test belongs to. |
 | **Test Name** | The test case name. A pulsing dot marks the currently running test. |
