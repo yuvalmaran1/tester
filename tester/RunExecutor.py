@@ -248,6 +248,9 @@ class RunExecutorMixin:
             if self.setup_required or self.station_busy:
                 raise RuntimeError(f"tester not ready: {self.not_ready_message()}")
 
+            if getattr(self, '_manual_busy_count', 0) > 0:
+                raise RuntimeError("tester not ready: a manual control operation is in progress")
+
             if not self._program_allowed(self.active_program):
                 raise PermissionError(
                     f"program '{self.active_program.name}' can only be run by an administrator")

@@ -1,4 +1,4 @@
-from flask import Flask, Response, has_request_context, request, send_file, \
+from flask import Flask, Response, has_request_context, jsonify, request, send_file, \
                   send_from_directory, render_template, stream_with_context
 from flask_socketio import SocketIO
 from enum import Enum
@@ -122,6 +122,11 @@ class TesterIf:
         self.get_dut_config_handler = None
         self.get_test_catalog_handler = None
         self.save_dut_config_handler = None
+        self.list_manual_controls_handler = None
+        self.get_manual_control_handler = None
+        self.read_manual_control_handler = None
+        self.invoke_manual_action_handler = None
+        self.invoke_manual_console_handler = None
         self.register_request('connect', self._connect_handler)
         self.register_request('disconnect', self._disconnect_handler)
         self.register_request(TesterRequest.StartRun.value, self._start_run_handler)
@@ -173,6 +178,7 @@ class TesterIf:
         self._add_endpoint(endpoint='/test-query', endpoint_name='/test-query', handler=self.test_query_handler)
         self._add_endpoint(endpoint='/admin', endpoint_name='/admin', handler=self.admin_handler)
         self._add_endpoint(endpoint='/dut-editor', endpoint_name='/dut-editor', handler=self.dut_editor_handler)
+        self._add_endpoint(endpoint='/controls', endpoint_name='/controls', handler=self.controls_handler)
         self._add_endpoint(endpoint='/manifest.json', endpoint_name='/manifest.json', handler=self.manifest_handler)
         self._add_endpoint(endpoint='/favicon.ico', endpoint_name='/favicon.ico', handler=self.favicon_handler)
         self._add_endpoint(endpoint='/<path:path>', endpoint_name='/<path:path>', handler=self.file_handler)
@@ -191,6 +197,11 @@ class TesterIf:
         self._add_endpoint(endpoint='/get_available_stations', endpoint_name='/get_available_stations', handler=self._get_available_stations_handler)
         self._add_endpoint(endpoint='/query_test_results', endpoint_name='/query_test_results', handler=self._query_test_results_handler)
         self._add_endpoint(endpoint='/req/', endpoint_name='/req/', methods = ['GET', 'POST'], handler=self._request_handler)
+        self._add_endpoint(endpoint='/api/controls', endpoint_name='/api/controls', methods=['GET'], handler=self._list_manual_controls_endpoint)
+        self._add_endpoint(endpoint='/api/controls/<control_id>', endpoint_name='/api/controls/<control_id>', methods=['GET'], handler=self._get_manual_control_endpoint)
+        self._add_endpoint(endpoint='/api/controls/<control_id>/readings', endpoint_name='/api/controls/<control_id>/readings', methods=['GET'], handler=self._read_manual_control_endpoint)
+        self._add_endpoint(endpoint='/api/controls/<control_id>/actions/<action_name>', endpoint_name='/api/controls/<control_id>/actions/<action_name>', methods=['POST'], handler=self._invoke_manual_action_endpoint)
+        self._add_endpoint(endpoint='/api/controls/<control_id>/console', endpoint_name='/api/controls/<control_id>/console', methods=['POST'], handler=self._invoke_manual_console_endpoint)
 
     def _add_endpoint(self, endpoint=None, endpoint_name=None, handler=None, methods=None):
         self.app.add_url_rule(endpoint, endpoint_name, EndpointAction(handler), methods=methods)
@@ -223,6 +234,57 @@ class TesterIf:
 
     def dut_editor_handler(self):
         return render_template("dut-editor.html")
+
+    def controls_handler(self):
+        return render_template("controls.html")
+
+    def _json_response(self, payload: dict, status: int = 200) -> Response:
+        resp = jsonify(payload)
+        resp.status_code = status
+        return resp
+
+    def _list_manual_controls_endpoint(self):
+        if not self.list_manual_controls_handler:
+            return self._json_response({"controls": []}, 200)
+        payload, status = self.list_manual_controls_handler()
+        return self._json_response(payload, status)
+
+    def _get_manual_control_endpoint(self, control_id):
+        if not self.get_manual_control_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        payload, status = self.get_manual_control_handler(control_id)
+        return self._json_response(payload, status)
+
+    def _read_manual_control_endpoint(self, control_id):
+        if not self.read_manual_control_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        raw_names = request.args.get('names')
+        names = [n.strip() for n in raw_names.split(',') if n.strip()] if raw_names else None
+        payload, status = self.read_manual_control_handler(control_id, names=names)
+        return self._json_response(payload, status)
+
+    def _invoke_manual_action_endpoint(self, control_id, action_name):
+        if not self.invoke_manual_action_handler:
+            return self._json_response({"success": False, "error": "Not configured"}, 503)
+        body = request.get_json(silent=True)
+        if body is None:
+            params = {}
+        elif isinstance(body, dict):
+            params = body.get("params", body) if "params" in body and len(body) == 1 and isinstance(body["params"], dict) else body
+        else:
+            return self._json_response({"success": False, "error": "JSON object expected"}, 400)
+        payload, status = self.invoke_manual_action_handler(control_id, action_name, params)
+        return self._json_response(payload, status)
+
+    def _invoke_manual_console_endpoint(self, control_id):
+        if not self.invoke_manual_console_handler:
+            return self._json_response({"success": False, "error": "Not configured"}, 503)
+        body = request.get_json(silent=True) or {}
+        command = body.get("command") if isinstance(body, dict) else None
+        if not isinstance(command, str) or not command.strip():
+            return self._json_response({"success": False, "error": "Non-empty 'command' string is required"}, 400)
+        payload, status = self.invoke_manual_console_handler(control_id, command.strip())
+        return self._json_response(payload, status)
 
     def favicon_handler(self):
         return send_from_directory(FRONTEND_BUILD_PATH, 'icon.svg', mimetype='image/svg+xml')

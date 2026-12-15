@@ -2,10 +2,14 @@
 import { materialCells, materialRenderers } from '@jsonforms/material-renderers';
 import { JsonForms } from '@jsonforms/react';
 import CachedIcon from '@mui/icons-material/Cached';
+import CloseIcon from '@mui/icons-material/Close';
 import FormatListBulletedIcon from '@mui/icons-material/FormatListBulleted';
 import {
     Backdrop,
     CircularProgress,
+    Dialog,
+    DialogContent,
+    DialogTitle,
     FormControl,
     IconButton,
     LinearProgress,
@@ -48,6 +52,7 @@ export default function Home() {
     const [canReport, setCanReport] = React.useState(false);
     const [testCases, setTestCases] = React.useState([]);
     const [showLog, setShowLog] = React.useState(false);
+    const [showDutImage, setShowDutImage] = React.useState(false);
     const [log, setLog] = React.useState([]);
     const [showAttr, setShowAttr] = React.useState(true);
     const [serialNumber, setSerialNumber] = React.useState('');
@@ -256,7 +261,23 @@ export default function Home() {
                                 <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
                                     DUT
                                 </label>
-                                <div style={{ width: 72, height: 40, border: '1px solid var(--border)', borderRadius: 6, backgroundColor: 'var(--bg-card)', overflow: 'hidden' }}>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowDutImage(true)}
+                                    title="Click to enlarge DUT image"
+                                    aria-label="Enlarge DUT image"
+                                    style={{
+                                        display: 'block',
+                                        padding: 0,
+                                        width: 72,
+                                        height: 40,
+                                        border: '1px solid var(--border)',
+                                        borderRadius: 6,
+                                        backgroundColor: 'var(--bg-card)',
+                                        overflow: 'hidden',
+                                        cursor: 'pointer',
+                                    }}
+                                >
                                     <Image
                                         src={`/dut_image?dut=${encodeURIComponent(_.get(activeDut, 'name', ''))}`}
                                         alt={_.get(activeDut, 'name', 'Device under test')}
@@ -265,7 +286,7 @@ export default function Home() {
                                         unoptimized
                                         style={{ width: '100%', height: '100%', objectFit: 'contain' }}
                                     />
-                                </div>
+                                </button>
                             </div>
                         )}
                         <div className="grid grid-cols-2 gap-3 flex-1 min-w-0">
@@ -404,20 +425,46 @@ export default function Home() {
                                 </TableRow>
                             </TableHead>
                             <TableBody>
-                                {run.map((row, i) => (
-                                    <TestResultRow
-                                        key={i}
-                                        row={row}
-                                        active={i === _.get(tester, 'active_test', -1)}
-                                        testCases={testCases}
-                                        onExecuteChange={handleTestExecuteChange}
-                                        disabled={running}
-                                    />
-                                ))}
+                                {run.map((row, i) => {
+                                    const isAdmin = _.get(tester, 'operator.role') === 'admin';
+                                    return (
+                                        <TestResultRow
+                                            key={i}
+                                            row={row}
+                                            active={i === _.get(tester, 'active_test', -1)}
+                                            testCases={testCases}
+                                            onExecuteChange={handleTestExecuteChange}
+                                            disabled={running || !isAdmin}
+                                            disabledReason={running ? 'Cannot change while running' : 'Admin access required'}
+                                        />
+                                    );
+                                })}
                             </TableBody>
                         </Table>
                     </TableContainer>
                 </div>
+
+                {/* Enlarged DUT image overlay */}
+                <Dialog
+                    open={showDutImage}
+                    onClose={() => setShowDutImage(false)}
+                    maxWidth="lg"
+                >
+                    <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, py: 1.5 }}>
+                        <span>{_.get(activeDut, 'name', 'Device Under Test')}</span>
+                        <IconButton size="small" onClick={() => setShowDutImage(false)} aria-label="Close">
+                            <CloseIcon fontSize="small" />
+                        </IconButton>
+                    </DialogTitle>
+                    <DialogContent dividers sx={{ p: 2, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                            src={`/dut_image?dut=${encodeURIComponent(_.get(activeDut, 'name', ''))}`}
+                            alt={_.get(activeDut, 'name', 'Device under test')}
+                            style={{ maxWidth: '85vw', maxHeight: '78vh', objectFit: 'contain', display: 'block' }}
+                        />
+                    </DialogContent>
+                </Dialog>
             </div>
         </SocketContext.Provider>
     );

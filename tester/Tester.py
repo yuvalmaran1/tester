@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+import dataclasses
 import hashlib
 import platform
 import socket
@@ -22,6 +24,7 @@ from .StationConfig import (
     station_file_hash, station_form_values, station_schema, validation_errors,
     write_station_file,
 )
+from .ManualControl import ManualControl
 from pydantic import ValidationError
 from .TestCase import TestCase
 from .TestLogger import TestLogger
@@ -60,6 +63,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self.station_config_hash = ''
         self.station_busy = False
         self._run_state_lock = Lock()
+        self._manual_controls: dict[str, ManualControl] = {}
+        self._manual_busy_count = 0
         self._clear_setup()
         self.assets = None
         self._load_station_config()
@@ -137,6 +142,11 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self.interface.get_dut_config_handler = self._get_dut_config_handler
         self.interface.get_test_catalog_handler = self._get_test_catalog_handler
         self.interface.save_dut_config_handler = self._save_dut_config_handler
+        self.interface.list_manual_controls_handler = self._list_manual_controls_handler
+        self.interface.get_manual_control_handler = self._get_manual_control_handler
+        self.interface.read_manual_control_handler = self._read_manual_control_handler
+        self.interface.invoke_manual_action_handler = self._invoke_manual_action_handler
+        self.interface.invoke_manual_console_handler = self._invoke_manual_console_handler
         self._generate_state()
         self.select_dut(next(iter(self.duts)).name)
         self.select_program(next(iter(self.active_dut.programs)).name)
@@ -357,7 +367,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
 
     def _test_execute_state_handler(self, data):
         """Handle test execution state changes from frontend"""
-        if not self._is_authenticated() or self.running:
+        if not self._is_admin() or self.running:
             return
         test_id = data.get('test_id')
         execute = data.get('execute', True)
@@ -639,16 +649,19 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
 
     def _init_assets(self):
         self.metadata.clear_station()
+        self._manual_controls = {}
         try:
             self.assets = self._init(self.station_config)
         except Exception as e:
             self.assets = None
+            self._manual_controls = {}
             self.logger.error("Tester initialization failed", exc_info=True)
             return self._enter_setup(
                 self.SETUP_INIT_FAILED,
                 f"Tester initialization failed: {type(e).__name__}: {e}",
                 detail=traceback.format_exc(),
             )
+        self._discover_asset_manual_controls(self.assets)
         self._clear_setup()
 
     @property
@@ -674,7 +687,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         if not self._is_authenticated():
             return
         with self._run_state_lock:
-            if self.running or self.station_busy or self.setup_reason != self.SETUP_INIT_FAILED:
+            if self.running or self.station_busy or self._manual_busy_count > 0 or self.setup_reason != self.SETUP_INIT_FAILED:
                 return
             self.station_busy = True
         try:
@@ -734,6 +747,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
                 return result(False, 'Cannot change the station configuration while a run is in progress')
             if self.station_busy:
                 return result(False, 'The station configuration is already being applied')
+            if self._manual_busy_count > 0:
+                return result(False, 'Cannot change the station configuration while a manual operation is in progress')
             # Blocks run() until the new configuration is fully applied
             self.station_busy = True
         try:
@@ -903,6 +918,135 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self.logger.warning(f"DUT configuration updated by '{user}'"
                             + (f" (backup: {', '.join(backups)})" if backups else ''))
         result(True, backups=backups, config_hash=self.config_hash)
+
+    # ── Manual instrument controls ──────────────────────────────────────────
+
+    def register_manual_control(self, control: ManualControl) -> None:
+        """Register a :class:`ManualControl` plugin to expose in the web UI and REST API."""
+        if not isinstance(control, ManualControl):
+            raise TypeError(f"Expected a ManualControl instance, got {type(control).__name__}")
+        if not control.id:
+            raise ValueError("ManualControl.id must be a non-empty string")
+        self._manual_controls[control.id] = control
+
+    def _discover_asset_manual_controls(self, assets) -> None:
+        """Auto-register any ManualControl instances or providers returned by ``_init()``."""
+        if assets is None:
+            return
+        values = []
+        if isinstance(assets, dict):
+            values = list(assets.values())
+        elif dataclasses.is_dataclass(assets) and not isinstance(assets, type):
+            values = [getattr(assets, f.name) for f in dataclasses.fields(assets)]
+        elif isinstance(assets, ManualControl):
+            values = [assets]
+
+        for item in values:
+            if item is None:
+                continue
+            ctrl = None
+            if isinstance(item, ManualControl):
+                ctrl = item
+            elif callable(getattr(item, 'manual_control', None)):
+                candidate = item.manual_control()
+                if isinstance(candidate, ManualControl):
+                    ctrl = candidate
+            if ctrl is not None and ctrl.id not in self._manual_controls:
+                self.register_manual_control(ctrl)
+
+    def _control_allowed(self, control: ManualControl) -> bool:
+        if not self._is_authenticated():
+            return False
+        if control.admin_only:
+            return self._is_admin()
+        return True
+
+    def _visible_manual_controls(self) -> list[dict]:
+        return [
+            ctrl.summary()
+            for ctrl in self._manual_controls.values()
+            if self._control_allowed(ctrl)
+        ]
+
+    @contextmanager
+    def _enter_manual_op(self):
+        with self._run_state_lock:
+            if self.setup_required:
+                raise PermissionError(self.setup_error or "Station setup required")
+            if self.running:
+                raise RuntimeError("Manual control is disabled while a test run is in progress")
+            if self.station_busy:
+                raise RuntimeError("Manual control is disabled while station configuration is being applied")
+            self._manual_busy_count += 1
+        try:
+            yield
+        finally:
+            with self._run_state_lock:
+                self._manual_busy_count -= 1
+
+    def _resolve_manual_control(self, control_id: str) -> tuple[ManualControl | None, int, str | None]:
+        ctrl = self._manual_controls.get(control_id)
+        if ctrl is None:
+            return None, 404, f"Unknown manual control '{control_id}'"
+        if not self._control_allowed(ctrl):
+            return None, 403, "Admin access required" if ctrl.admin_only else "Authentication required"
+        return ctrl, 200, None
+
+    def _list_manual_controls_handler(self) -> tuple[dict, int]:
+        if not self._is_authenticated():
+            return {"error": "Authentication required"}, 403
+        return {"controls": self._visible_manual_controls()}, 200
+
+    def _get_manual_control_handler(self, control_id: str) -> tuple[dict, int]:
+        ctrl, status, err = self._resolve_manual_control(control_id)
+        if err:
+            return {"error": err}, status
+        return ctrl.describe(), 200
+
+    def _read_manual_control_handler(self, control_id: str, names: list[str] | None = None) -> tuple[dict, int]:
+        ctrl, status, err = self._resolve_manual_control(control_id)
+        if err:
+            return {"error": err}, status
+        try:
+            with self._enter_manual_op():
+                return ctrl.read_all(names=names), 200
+        except PermissionError as exc:
+            return {"error": str(exc)}, 503
+        except RuntimeError as exc:
+            return {"error": str(exc)}, 409
+
+    def _invoke_manual_action_handler(self, control_id: str, action_name: str, params: dict | None = None) -> tuple[dict, int]:
+        ctrl, status, err = self._resolve_manual_control(control_id)
+        if err:
+            return {"success": False, "error": err}, status
+        user = (self.current_operator or {}).get('username', 'unknown')
+        try:
+            with self._enter_manual_op():
+                self.logger.info(f"Manual action [{user}] {control_id}.{action_name}({params or {}})")
+                res = ctrl.invoke_action(action_name, params)
+                return res, 400 if res.get("errors") else 200
+        except KeyError as exc:
+            return {"success": False, "error": str(exc)}, 404
+        except PermissionError as exc:
+            return {"success": False, "error": str(exc)}, 503
+        except RuntimeError as exc:
+            return {"success": False, "error": str(exc)}, 409
+
+    def _invoke_manual_console_handler(self, control_id: str, command: str) -> tuple[dict, int]:
+        ctrl, status, err = self._resolve_manual_control(control_id)
+        if err:
+            return {"success": False, "error": err}, status
+        user = (self.current_operator or {}).get('username', 'unknown')
+        try:
+            with self._enter_manual_op():
+                self.logger.info(f"Manual console [{user}] {control_id}: {command}")
+                return ctrl.invoke_console(command), 200
+        except KeyError as exc:
+            return {"success": False, "error": str(exc)}, 404
+        except PermissionError as exc:
+            return {"success": False, "error": str(exc)}, 503
+        except RuntimeError as exc:
+            return {"success": False, "error": str(exc)}, 409
 
     @abstractmethod
     def _init(self, station_config: StationConfig) -> dict:
