@@ -25,6 +25,10 @@ from .StationConfig import (
     write_station_file,
 )
 from .ManualControl import ManualControl
+from .StationLock import (
+    compute_manifest, diff_dicts, diff_manifests, evaluate_lock, manifest_hash,
+)
+from .UpstreamSync import UpstreamSyncManager
 from pydantic import ValidationError
 from .TestCase import TestCase
 from .TestLogger import TestLogger
@@ -147,6 +151,20 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self.interface.read_manual_control_handler = self._read_manual_control_handler
         self.interface.invoke_manual_action_handler = self._invoke_manual_action_handler
         self.interface.invoke_manual_console_handler = self._invoke_manual_console_handler
+        self.interface.get_station_lock_handler = self._get_station_lock_handler
+        self.interface.lock_station_handler = self._lock_station_handler
+        self.interface.unlock_station_handler = self._unlock_station_handler
+        self.interface.get_config_history_handler = self._get_config_history_handler
+        self.interface.get_sync_status_handler = self._get_sync_status_handler
+        self.interface.trigger_sync_handler = self._trigger_sync_handler
+        self.interface.init_upstream_handler = self._init_upstream_handler
+        self.interface.download_db_backup_handler = self._download_db_backup_handler
+        self.interface.shutdown_app_handler = self._shutdown_app_handler
+        self.upstream_sync = UpstreamSyncManager(self.db, self.station_config, self.station_id)
+        if config.ui is True:
+            self.upstream_sync.start_background()
+        self.station_lock_state = None
+        self._evaluate_station_lock(record_drift=True)
         self._generate_state()
         self.select_dut(next(iter(self.duts)).name)
         self.select_program(next(iter(self.active_dut.programs)).name)
@@ -738,6 +756,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
 
         if not self._is_admin():
             return result(False, 'Admin access required')
+        if not self.setup_required and self._is_station_locked():
+            return result(False, 'Station is locked. Unlock the station in Admin before changing configuration.')
         values = (data or {}).get('values')
         if not isinstance(values, dict):
             return result(False, 'No configuration values received')
@@ -764,7 +784,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
             return result(False, 'Choose a new admin password (at least 4 characters, not "admin")',
                           [{'field': 'admin_password', 'message': 'A new admin password is required'}])
 
-        merged = merge_station_values(self.station_cls, self._read_station_raw(), values)
+        old_raw = self._read_station_raw()
+        merged = merge_station_values(self.station_cls, old_raw, values)
         try:
             cfg = self.station_cls.model_validate(merged)
         except ValidationError as e:
@@ -784,8 +805,17 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         user = self.current_operator['username'] if self.current_operator else 'unknown'
         self.logger.warning(
             f"Station configuration updated by '{user}'" + (f" (backup: {backup})" if backup else ''))
+        changes = diff_dicts(old_raw, merged)
+        self.db.append_config_history(
+            station_id=self.station_id,
+            operator=user,
+            event_type='station_config_updated',
+            summary='; '.join(changes) if changes else 'Station settings saved (no field changes)',
+            details={'changes': changes, 'backup': str(backup) if backup else ''},
+        )
 
         self._apply_station_config(cfg)
+        self._evaluate_station_lock(record_drift=True)
         if self.setup_required:
             return result(False, f'Configuration saved, but {self.setup_error}', saved=True)
         result(True, saved=True)
@@ -801,6 +831,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
             self.assets = None
             self.station_config = cfg
             self.station_config_hash = station_file_hash(self.config.station_config_file)
+            if hasattr(self, 'upstream_sync') and self.upstream_sync is not None:
+                self.upstream_sync.reconfigure(cfg, self.station_id)
             self._init_assets()
             if not self.setup_required:
                 self._rebuild_duts()
@@ -863,6 +895,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
 
         if not self._is_admin():
             return result(False, 'Admin access required')
+        if self._is_station_locked():
+            return result(False, 'Station is locked. Unlock the station in Admin before editing DUT configuration.')
         if not self._duts_editable():
             return result(False, 'DUTs are defined in code and cannot be edited')
         config = (data or {}).get('config')
@@ -917,6 +951,14 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         backups = [b for _, b in written if b]
         self.logger.warning(f"DUT configuration updated by '{user}'"
                             + (f" (backup: {', '.join(backups)})" if backups else ''))
+        self.db.append_config_history(
+            station_id=self.station_id,
+            operator=user,
+            event_type='dut_config_updated',
+            summary=f"DUT configuration updated ({(base_hash or '')[:12]} -> {self.config_hash[:12]})",
+            details={'old_hash': base_hash or '', 'new_hash': self.config_hash, 'backups': [str(b) for b in backups]},
+        )
+        self._evaluate_station_lock(record_drift=True)
         result(True, backups=backups, config_hash=self.config_hash)
 
     # ── Manual instrument controls ──────────────────────────────────────────
@@ -1052,6 +1094,219 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
             return {"success": False, "error": str(exc)}, 503
         except RuntimeError as exc:
             return {"success": False, "error": str(exc)}, 409
+
+    # ── Station configuration lock & audit history ──────────────────────────
+
+    def _current_station_manifest(self) -> dict:
+        env = self.environment_info()
+        return compute_manifest(
+            duts_file=self.config.duts_file,
+            station_file=self.config.station_config_file,
+            tester_version=self.version,
+            framework_version=env.get('framework_version', ''),
+        )
+
+    def _is_station_locked(self) -> bool:
+        rec = self.db.get_station_lock(self.station_id)
+        return bool(rec and rec.get('locked'))
+
+    def _evaluate_station_lock(self, *, record_drift: bool = True) -> dict:
+        manifest = self._current_station_manifest()
+        record = self.db.get_station_lock(self.station_id)
+        status = evaluate_lock(record, manifest)
+
+        if record_drift and status['drifted'] and record:
+            last_seen = record.get('last_seen_manifest') or record.get('manifest') or {}
+            if manifest_hash(manifest) != manifest_hash(last_seen):
+                incremental = diff_manifests(last_seen, manifest)
+                inc_devs = incremental['deviations'] or status['deviations']
+                summary = '; '.join(inc_devs)
+                self.logger.warning(f"Station configuration drift detected: {summary}")
+                self.db.append_config_history(
+                    station_id=self.station_id,
+                    operator='system',
+                    event_type='drift_detected',
+                    summary=summary,
+                    details={
+                        'incremental_deviations': inc_devs,
+                        'all_deviations': status['deviations'],
+                        'changed_files': incremental['changed_files'],
+                        'changed_configs': incremental['changed_configs'],
+                        'changed_versions': incremental['changed_versions'],
+                        'sealed_manifest_hash': status['manifest_hash'],
+                        'new_manifest_hash': manifest_hash(manifest)[:16],
+                    },
+                )
+                self.db.update_station_lock_last_seen(self.station_id, manifest)
+
+        self.station_lock_state = status
+        return status
+
+    def _get_station_lock_handler(self) -> tuple[dict, int]:
+        if not self._is_authenticated():
+            return {'error': 'Authentication required'}, 403
+        status = self._evaluate_station_lock(record_drift=True)
+        self._update_tester()
+        return status, 200
+
+    def _lock_station_handler(self, body: dict | None = None) -> tuple[dict, int]:
+        if not self._is_admin():
+            return {'error': 'Admin access required'}, 403
+        if self.running:
+            return {'error': 'Cannot lock the station while a test run is in progress'}, 409
+        note = str((body or {}).get('note') or '').strip()
+        user = (self.current_operator or {}).get('username', 'admin')
+        now = datetime.now().isoformat(timespec='seconds')
+        manifest = self._current_station_manifest()
+        self.db.set_station_lock(
+            station_id=self.station_id,
+            locked=True,
+            locked_by=user,
+            locked_at=now,
+            note=note,
+            manifest=manifest,
+        )
+        m_hash = manifest_hash(manifest)[:16]
+        summary = f"Station locked (manifest {m_hash})" + (f" — {note}" if note else "")
+        self.db.append_config_history(
+            station_id=self.station_id,
+            operator=user,
+            event_type='locked',
+            summary=summary,
+            details={
+                'note': note,
+                'manifest_hash': m_hash,
+                'tester_version': manifest.get('tester_version', ''),
+                'framework_version': manifest.get('framework_version', ''),
+                'file_count': len(manifest.get('files') or {}),
+            },
+        )
+        self.logger.info(f"Station '{self.station_id}' locked by '{user}' (manifest {m_hash})")
+        status = self._evaluate_station_lock(record_drift=False)
+        self._update_tester()
+        return status, 200
+
+    def _unlock_station_handler(self, body: dict | None = None) -> tuple[dict, int]:
+        if not self._is_admin():
+            return {'error': 'Admin access required'}, 403
+        if self.running:
+            return {'error': 'Cannot unlock the station while a test run is in progress'}, 409
+        note = str((body or {}).get('note') or '').strip()
+        user = (self.current_operator or {}).get('username', 'admin')
+        now = datetime.now().isoformat(timespec='seconds')
+        self.db.set_station_lock(
+            station_id=self.station_id,
+            locked=False,
+            locked_by=user,
+            locked_at=now,
+            note=note,
+            manifest={},
+        )
+        summary = "Station unlocked" + (f" — {note}" if note else "")
+        self.db.append_config_history(
+            station_id=self.station_id,
+            operator=user,
+            event_type='unlocked',
+            summary=summary,
+            details={'note': note},
+        )
+        self.logger.warning(f"Station '{self.station_id}' unlocked by '{user}'")
+        status = self._evaluate_station_lock(record_drift=False)
+        self._update_tester()
+        return status, 200
+
+    def _get_config_history_handler(self, limit: int = 100) -> tuple[dict, int]:
+        if not self._is_admin():
+            return {'error': 'Admin access required'}, 403
+        # Re-check for any fresh drift when admin inspects history
+        self._evaluate_station_lock(record_drift=True)
+        entries = self.db.list_config_history(station_id=self.station_id, limit=limit)
+        return {'entries': entries}, 200
+
+    # ── Upstream PostgreSQL sync & SQLite backup ────────────────────────────
+
+    def _get_sync_status_handler(self) -> tuple[dict, int]:
+        if not self._is_admin():
+            return {'error': 'Admin access required'}, 403
+        return self.upstream_sync.status(), 200
+
+    def _trigger_sync_handler(self) -> tuple[dict, int]:
+        if not self._is_admin():
+            return {'error': 'Admin access required'}, 403
+        res = self.upstream_sync.sync_now()
+        return res, 200 if res.get('success') else 502
+
+    def _init_upstream_handler(self) -> tuple[dict, int]:
+        if not self._is_admin():
+            return {'error': 'Admin access required'}, 403
+        res = self.upstream_sync.initialize_upstream()
+        return res, 200 if res.get('success') else 502
+
+    def _download_db_backup_handler(self):
+        import tempfile
+        from flask import Response, jsonify
+        if not self._is_admin():
+            resp = jsonify({'error': 'Admin access required'})
+            resp.status_code = 403
+            return resp
+        ts = datetime.now().strftime('%Y%m%d_%H%M%S')
+        safe_station = ''.join(c if c.isalnum() or c in '-_' else '_' for c in self.station_id) or 'station'
+        filename = f"{safe_station}_backup_{ts}.db"
+        tmp_dir = tempfile.mkdtemp(prefix='tester_db_backup_')
+        tmp_path = os.path.join(tmp_dir, filename)
+        try:
+            self.db.backup_to(tmp_path)
+            with open(tmp_path, 'rb') as f:
+                data = f.read()
+        except NotImplementedError as exc:
+            resp = jsonify({'error': str(exc)})
+            resp.status_code = 400
+            return resp
+        except Exception as exc:
+            resp = jsonify({'error': f'Database backup failed: {exc}'})
+            resp.status_code = 500
+            return resp
+        finally:
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+                os.rmdir(tmp_dir)
+            except OSError:
+                pass
+        return Response(
+            data,
+            status=200,
+            mimetype='application/octet-stream',
+            headers={'Content-Disposition': f'attachment; filename="{filename}"'},
+        )
+
+    def _perform_process_exit(self) -> None:
+        """Stop background services, close hardware best-effort, and terminate process."""
+        try:
+            if hasattr(self, 'upstream_sync') and self.upstream_sync is not None:
+                self.upstream_sync.stop()
+        except Exception:
+            pass
+        try:
+            if self.assets is not None:
+                self._close(self.assets)
+        except Exception:
+            pass
+        os._exit(0)
+
+    def _shutdown_app_handler(self, body: dict | None = None) -> tuple[dict, int]:
+        if not self._is_authenticated():
+            return {'success': False, 'error': 'Authentication required'}, 403
+        force = bool((body or {}).get('force'))
+        if self.running and not force:
+            return {'success': False, 'error': 'A test run is in progress. Confirm force shutdown to stop.'}, 409
+        user = (self.current_operator or {}).get('username', 'unknown')
+        self.logger.warning(f"Application shutdown requested by '{user}' (force={force})")
+        import threading
+        t = threading.Timer(0.3, self._perform_process_exit)
+        t.daemon = True
+        t.start()
+        return {'success': True, 'message': 'Shutting down tester backend'}, 200
 
     @abstractmethod
     def _init(self, station_config: StationConfig) -> dict:

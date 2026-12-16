@@ -37,6 +37,8 @@ class TestRun:
         self.metadata = {}            # free-form, JSON-serializable data recorded via RunMetadata
         self.abort_reason = ''        # why the run stopped early ('' when it ran to completion)
         self.aborted_by = ''          # operator who pressed Stop
+        self.lock_status = ''         # 'locked' | 'unlocked' | 'drifted' ('' for legacy runs)
+        self.lock_details = {}        # locked_by, locked_at, note, deviations
 
     def start(self):
         self.start_date = datetime.now(tz=None)
@@ -122,8 +124,9 @@ class TestRun:
         run.config_hash = d.get('config_hash', '')
         run.station_config_hash = d.get('station_config_hash', '') or ''
         for key in ('station_id', 'hostname', 'framework_version', 'python_version', 'os',
-                    'abort_reason', 'aborted_by'):
+                    'abort_reason', 'aborted_by', 'lock_status'):
             setattr(run, key, d.get(key) or '')
         run.metadata = d.get('metadata') or {}
+        run.lock_details = d.get('lock_details') or {}
 
         return run

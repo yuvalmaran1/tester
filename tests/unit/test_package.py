@@ -118,3 +118,48 @@ def test_installer_shortcut_for_manual(tmp_path):
 
     assert "User Manual\"; Filename: \"{app}\\app\\user-manual.pdf\"" in with_manual
     assert "User Manual" not in without
+
+
+def test_desktop_lock_recovers_from_unresponsive_zombie_pid(tmp_path, monkeypatch):
+    from tester import desktop
+
+    lock_path = tmp_path / "app.lock"
+    pid_path = tmp_path / "app.pid"
+    pid_path.write_text("99999\n", encoding="ascii")
+
+    # Simulate first lock attempt failing (held by zombie), then succeeding after taskkill
+    attempts = {"n": 0}
+    killed = []
+
+    class FakeLock:
+        def __init__(self, path):
+            attempts["n"] += 1
+            if attempts["n"] == 1:
+                raise OSError("locked")
+            self.path = path
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(desktop, "InstanceLock", FakeLock)
+    monkeypatch.setattr(desktop, "probe", lambda url, timeout=2.0: (None, None))
+    monkeypatch.setattr(desktop, "_terminate_pid_tree", lambda pid: killed.append(pid) or True)
+
+    lock = desktop._acquire_lock_or_recover(lock_path, pid_path, "http://127.0.0.1:5050/")
+    assert lock is not None
+    assert killed == [99999]
+    assert int(pid_path.read_text(encoding="ascii").strip()) > 0
+
+
+def test_desktop_main_always_calls_os_exit_on_window_exception(tmp_path, monkeypatch):
+    from tester import desktop
+
+    exited = []
+    monkeypatch.setenv("TESTER_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(desktop, "redirect_output", lambda p: None)
+    monkeypatch.setattr(desktop, "run_window", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(desktop.os, "_exit", lambda code: exited.append(code))
+
+    desktop.main(tmp_path / "entry.py", "App", "TestApp", argv=[])
+    assert exited == [1]
+    assert not (tmp_path / "TestApp.pid").exists()

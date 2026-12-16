@@ -5,14 +5,25 @@ import { Box } from '@mui/material';
 import * as React from 'react';
 import { socket } from '../socket';
 
-export function buildUiSchema(schema) {
+const UPSTREAM_DB_FIELDS = new Set([
+    'upstream_pg_host',
+    'upstream_pg_port',
+    'upstream_pg_database',
+    'upstream_pg_user',
+    'upstream_pg_password',
+    'upstream_sync_interval_s',
+]);
+
+export function buildUiSchema(schema, { exclude = UPSTREAM_DB_FIELDS } = {}) {
     return {
         type: 'VerticalLayout',
-        elements: Object.entries(schema?.properties || {}).map(([name, prop]) => ({
-            type: 'Control',
-            scope: `#/properties/${name}`,
-            ...(prop.format === 'password' ? { options: { format: 'password' } } : {}),
-        })),
+        elements: Object.entries(schema?.properties || {})
+            .filter(([name]) => !exclude || !exclude.has(name))
+            .map(([name, prop]) => ({
+                type: 'Control',
+                scope: `#/properties/${name}`,
+                ...(prop.format === 'password' ? { options: { format: 'password' } } : {}),
+            })),
     };
 }
 

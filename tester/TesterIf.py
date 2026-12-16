@@ -128,6 +128,15 @@ class TesterIf:
         self.read_manual_control_handler = None
         self.invoke_manual_action_handler = None
         self.invoke_manual_console_handler = None
+        self.get_station_lock_handler = None
+        self.lock_station_handler = None
+        self.unlock_station_handler = None
+        self.get_config_history_handler = None
+        self.get_sync_status_handler = None
+        self.trigger_sync_handler = None
+        self.init_upstream_handler = None
+        self.download_db_backup_handler = None
+        self.shutdown_app_handler = None
         self.register_request('connect', self._connect_handler)
         self.register_request('disconnect', self._disconnect_handler)
         self.register_request(TesterRequest.StartRun.value, self._start_run_handler)
@@ -179,6 +188,8 @@ class TesterIf:
         self._add_endpoint(endpoint='/test-query', endpoint_name='/test-query', handler=self.test_query_handler)
         self._add_endpoint(endpoint='/admin', endpoint_name='/admin', handler=self.admin_handler)
         self._add_endpoint(endpoint='/dut-editor', endpoint_name='/dut-editor', handler=self.dut_editor_handler)
+        self._add_endpoint(endpoint='/station-settings', endpoint_name='/station-settings', handler=self.station_settings_handler)
+        self._add_endpoint(endpoint='/station-lock', endpoint_name='/station-lock', handler=self.station_lock_handler)
         self._add_endpoint(endpoint='/controls', endpoint_name='/controls', handler=self.controls_handler)
         self._add_endpoint(endpoint='/manifest.json', endpoint_name='/manifest.json', handler=self.manifest_handler)
         self._add_endpoint(endpoint='/favicon.ico', endpoint_name='/favicon.ico', handler=self.favicon_handler)
@@ -203,6 +214,15 @@ class TesterIf:
         self._add_endpoint(endpoint='/api/controls/<control_id>/readings', endpoint_name='/api/controls/<control_id>/readings', methods=['GET'], handler=self._read_manual_control_endpoint)
         self._add_endpoint(endpoint='/api/controls/<control_id>/actions/<action_name>', endpoint_name='/api/controls/<control_id>/actions/<action_name>', methods=['POST'], handler=self._invoke_manual_action_endpoint)
         self._add_endpoint(endpoint='/api/controls/<control_id>/console', endpoint_name='/api/controls/<control_id>/console', methods=['POST'], handler=self._invoke_manual_console_endpoint)
+        self._add_endpoint(endpoint='/api/station/lock', endpoint_name='/api/station/lock_get', methods=['GET'], handler=self._get_station_lock_endpoint)
+        self._add_endpoint(endpoint='/api/station/lock', endpoint_name='/api/station/lock_post', methods=['POST'], handler=self._lock_station_endpoint)
+        self._add_endpoint(endpoint='/api/station/unlock', endpoint_name='/api/station/unlock', methods=['POST'], handler=self._unlock_station_endpoint)
+        self._add_endpoint(endpoint='/api/station/history', endpoint_name='/api/station/history', methods=['GET'], handler=self._get_config_history_endpoint)
+        self._add_endpoint(endpoint='/api/station/sync', endpoint_name='/api/station/sync_get', methods=['GET'], handler=self._get_sync_status_endpoint)
+        self._add_endpoint(endpoint='/api/station/sync', endpoint_name='/api/station/sync_post', methods=['POST'], handler=self._trigger_sync_endpoint)
+        self._add_endpoint(endpoint='/api/station/sync/init', endpoint_name='/api/station/sync_init', methods=['POST'], handler=self._init_upstream_endpoint)
+        self._add_endpoint(endpoint='/api/admin/db-backup', endpoint_name='/api/admin/db-backup', methods=['GET'], handler=self._download_db_backup_endpoint)
+        self._add_endpoint(endpoint='/api/app/shutdown', endpoint_name='/api/app/shutdown', methods=['POST'], handler=self._shutdown_app_endpoint)
 
     def _add_endpoint(self, endpoint=None, endpoint_name=None, handler=None, methods=None):
         self.app.add_url_rule(endpoint, endpoint_name, EndpointAction(handler), methods=methods)
@@ -236,6 +256,12 @@ class TesterIf:
     def dut_editor_handler(self):
         return render_template("dut-editor.html")
 
+    def station_settings_handler(self):
+        return render_template("station-settings.html")
+
+    def station_lock_handler(self):
+        return render_template("station-lock.html")
+
     def controls_handler(self):
         return render_template("controls.html")
 
@@ -254,6 +280,66 @@ class TesterIf:
         if not self.get_manual_control_handler:
             return self._json_response({"error": "Not configured"}, 503)
         payload, status = self.get_manual_control_handler(control_id)
+        return self._json_response(payload, status)
+
+    def _get_station_lock_endpoint(self):
+        if not self.get_station_lock_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        payload, status = self.get_station_lock_handler()
+        return self._json_response(payload, status)
+
+    def _lock_station_endpoint(self):
+        if not self.lock_station_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        body = request.get_json(silent=True) or {}
+        payload, status = self.lock_station_handler(body)
+        return self._json_response(payload, status)
+
+    def _unlock_station_endpoint(self):
+        if not self.unlock_station_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        body = request.get_json(silent=True) or {}
+        payload, status = self.unlock_station_handler(body)
+        return self._json_response(payload, status)
+
+    def _get_config_history_endpoint(self):
+        if not self.get_config_history_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        try:
+            limit = int(request.args.get("limit", 100))
+        except (TypeError, ValueError):
+            limit = 100
+        payload, status = self.get_config_history_handler(limit=max(1, min(500, limit)))
+        return self._json_response(payload, status)
+
+    def _get_sync_status_endpoint(self):
+        if not self.get_sync_status_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        payload, status = self.get_sync_status_handler()
+        return self._json_response(payload, status)
+
+    def _trigger_sync_endpoint(self):
+        if not self.trigger_sync_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        payload, status = self.trigger_sync_handler()
+        return self._json_response(payload, status)
+
+    def _init_upstream_endpoint(self):
+        if not self.init_upstream_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        payload, status = self.init_upstream_handler()
+        return self._json_response(payload, status)
+
+    def _download_db_backup_endpoint(self):
+        if not self.download_db_backup_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        return self.download_db_backup_handler()
+
+    def _shutdown_app_endpoint(self):
+        if not self.shutdown_app_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        body = request.get_json(silent=True) or {}
+        payload, status = self.shutdown_app_handler(body)
         return self._json_response(payload, status)
 
     def _read_manual_control_endpoint(self, control_id):

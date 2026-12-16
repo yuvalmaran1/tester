@@ -21,6 +21,7 @@ import os
 import queue
 import runpy
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -68,6 +69,7 @@ class InstanceLock:
 
     def __init__(self, path: Path):
         import msvcrt
+        self.path = path
         self.file = open(path, "a+b")
         if self.file.seek(0, os.SEEK_END) == 0:
             self.file.write(b"\0")
@@ -80,7 +82,80 @@ class InstanceLock:
             raise
 
     def close(self):
-        self.file.close()
+        try:
+            self.file.close()
+        except OSError:
+            pass
+
+
+def _read_pid(pid_path: Path) -> int | None:
+    try:
+        pid = int(pid_path.read_text(encoding="ascii").strip())
+        return pid if pid > 0 and pid != os.getpid() else None
+    except (OSError, ValueError):
+        return None
+
+
+def _write_pid(pid_path: Path) -> None:
+    try:
+        pid_path.write_text(f"{os.getpid()}\n", encoding="ascii")
+    except OSError:
+        pass
+
+
+def _remove_pid(pid_path: Path) -> None:
+    try:
+        pid_path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _terminate_pid_tree(pid: int) -> bool:
+    """Force-terminate a stale process and any children (e.g. probe-rs) on Windows."""
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        res = subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(pid)],
+            capture_output=True,
+            timeout=5,
+            creationflags=flags,
+            check=False,
+        )
+        return res.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _acquire_lock_or_recover(lock_path: Path, pid_path: Path, url: str) -> InstanceLock | None:
+    """Acquire ``InstanceLock``; if held by a live server return ``None`` (caller opens UI).
+
+    If held by an unresponsive/zombie process, terminate its process tree and
+    retry acquiring the lock so the user never needs to reboot to restart.
+    """
+    try:
+        lock = InstanceLock(lock_path)
+        _write_pid(pid_path)
+        return lock
+    except OSError:
+        pass
+
+    code, _ = probe(url, timeout=2.0)
+    if code is not None:
+        return None  # healthy instance already running
+
+    stale_pid = _read_pid(pid_path)
+    if stale_pid is not None:
+        LOGGER.warning(f"Found unresponsive instance (PID {stale_pid}); terminating stale process tree")
+        _terminate_pid_tree(stale_pid)
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            try:
+                lock = InstanceLock(lock_path)
+                _write_pid(pid_path)
+                return lock
+            except OSError:
+                time.sleep(0.15)
+    return None
 
 
 class TesterThread(threading.Thread):
@@ -159,11 +234,28 @@ def run_window(entry: Path, name: str, url: str, data_dir: Path, log_path: Path)
     browser_button.pack(fill="x", pady=3)
     ttk.Button(frame, text="Open data folder", command=lambda: _open_folder(data_dir)).pack(fill="x", pady=3)
 
+    closing = threading.Event()
+    timers = {"after_id": None, "probe_timer": None}
+
     def exit_app():
-        warning = ("A test run is in progress and will be aborted.\n\n" if state["running"] else "")
-        if messagebox.askokcancel(f"Exit {name}", f"{warning}Stop the tester?\n"
-                                  "Closing the browser alone leaves the tester running.", parent=root):
-            root.destroy()
+        if state["running"]:
+            if not messagebox.askokcancel(
+                f"Exit {name}",
+                "A test run is in progress and will be aborted.\n\nStop the tester?",
+                parent=root,
+            ):
+                return
+        closing.set()
+        if timers["after_id"] is not None:
+            try:
+                root.after_cancel(timers["after_id"])
+            except tk.TclError:
+                pass
+            timers["after_id"] = None
+        if timers["probe_timer"] is not None:
+            timers["probe_timer"].cancel()
+            timers["probe_timer"] = None
+        root.destroy()
 
     ttk.Button(frame, text="Exit", command=exit_app).pack(fill="x", pady=3)
     ttk.Label(frame, text=f"Log: {log_path}", foreground="#94a3b8", wraplength=360).pack(anchor="w", pady=(12, 0))
@@ -174,23 +266,34 @@ def run_window(entry: Path, name: str, url: str, data_dir: Path, log_path: Path)
 
     def probe_in_background():
         # Probing blocks briefly; keep it off the UI thread and hand the result back via the queue
+        if closing.is_set():
+            probing.clear()
+            return
         try:
             results.put(probe(url) if tester.is_alive() else (None, None))
         finally:
             probing.clear()
 
     def tick():
+        if closing.is_set():
+            return
         try:
             code, body = results.get_nowait()
             update(code, body or {})
         except queue.Empty:
             pass
-        if not probing.is_set():
+        if not closing.is_set() and not probing.is_set():
             probing.set()
-            threading.Timer(1.0, probe_in_background).start()
-        root.after(200, tick)
+            t = threading.Timer(1.0, probe_in_background)
+            t.daemon = True
+            timers["probe_timer"] = t
+            t.start()
+        if not closing.is_set():
+            timers["after_id"] = root.after(200, tick)
 
     def update(code, body):
+        if closing.is_set():
+            return
         text, level = describe(tester.is_alive(), tester.error, code, body)
         status.set(text)
         status_label.configure(foreground=colors[level])
@@ -203,7 +306,7 @@ def run_window(entry: Path, name: str, url: str, data_dir: Path, log_path: Path)
             state["stopped_reported"] = True
             messagebox.showerror(name, f"{text}\n\nSee {log_path}", parent=root)
 
-    root.after(200, tick)
+    timers["after_id"] = root.after(200, tick)
     root.mainloop()
 
 
@@ -258,20 +361,30 @@ def main(entry, name: str, app_id: str, argv=None) -> int:
     log_path = data_dir / "logs" / f"{app_id}.log"
     redirect_output(log_path)
     url = f"http://127.0.0.1:{_port()}/"
-    try:
-        lock = InstanceLock(data_dir / f"{app_id}.lock")
-    except OSError:
-        # Already running: just bring up its UI
+    lock_path = data_dir / f"{app_id}.lock"
+    pid_path = data_dir / f"{app_id}.pid"
+    lock = _acquire_lock_or_recover(lock_path, pid_path, url)
+    if lock is None:
+        # Healthy instance already running: just bring up its UI
         webbrowser.open(url)
         return 0
+    exit_code = 0
     try:
         LOGGER.info(f"Starting {name} ({entry})")
         run_window(entry, name, url, data_dir, log_path)
     except Exception:
         LOGGER.error("Desktop launcher failed", exc_info=True)
-        raise
+        exit_code = 1
     finally:
+        LOGGER.info(f"Exiting (code={exit_code})")
+        _remove_pid(pid_path)
         lock.close()
-    LOGGER.info("Exiting")
-    # The web server thread cannot be stopped cleanly; results are already committed
-    os._exit(0)
+        logging.shutdown()
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except Exception:
+            pass
+        # Always terminate hard in finally so non-daemon Werkzeug/Flask-SocketIO
+        # threads can never keep pythonw.exe alive as a zombie process.
+        os._exit(exit_code)

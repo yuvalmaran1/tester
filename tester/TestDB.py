@@ -82,6 +82,30 @@ class TestDB:
     def clear_runs(self) -> None:
         self.db.clear_runs()
 
+    # ── Station lock & configuration history ──────────────────────────────────
+
+    def get_station_lock(self, station_id: str) -> dict | None:
+        return self.db.get_station_lock(station_id)
+
+    def set_station_lock(self, station_id: str, locked: bool, locked_by: str,
+                         locked_at: str, note: str, manifest: dict) -> None:
+        self.db.set_station_lock(station_id, locked, locked_by, locked_at, note, manifest)
+
+    def update_station_lock_last_seen(self, station_id: str, manifest: dict) -> None:
+        self.db.update_station_lock_last_seen(station_id, manifest)
+
+    def append_config_history(self, station_id: str, operator: str, event_type: str,
+                              summary: str, details: dict | None = None) -> dict:
+        return self.db.append_config_history(station_id, operator, event_type, summary, details)
+
+    def list_config_history(self, station_id: str | None = None, limit: int = 100) -> list:
+        return self.db.list_config_history(station_id=station_id, limit=limit)
+
+    def backup_to(self, dest_path: str) -> str:
+        if not hasattr(self.db, 'backup_to'):
+            raise NotImplementedError("Online file backup is only supported for SQLite databases")
+        return self.db.backup_to(dest_path)
+
     def close(self) -> None:
         """Close database connection."""
         self.db.close()

@@ -11,7 +11,7 @@ class DatabaseInterface(ABC):
     # Text columns of the runs table added for station/environment traceability.
     # Existing databases are migrated by adding any that are missing.
     RUN_TRACE_COLS = ('station_id', 'hostname', 'framework_version', 'python_version', 'os',
-                      'metadata', 'abort_reason', 'aborted_by')
+                      'metadata', 'abort_reason', 'aborted_by', 'lock_status', 'lock_details')
     # Subset that can change while the run executes; rewritten by update_run_end().
     RUN_END_TRACE_COLS = ('metadata', 'abort_reason', 'aborted_by')
 
@@ -19,18 +19,19 @@ class DatabaseInterface(ABC):
     def _run_trace_values(run: TestRun, cols=RUN_TRACE_COLS) -> tuple:
         values = []
         for col in cols:
-            if col == 'metadata':
-                values.append(std_json.dumps(getattr(run, 'metadata', None) or {}, default=str))
+            if col in ('metadata', 'lock_details'):
+                values.append(std_json.dumps(getattr(run, col, None) or {}, default=str))
             else:
                 values.append(getattr(run, col, '') or '')
         return tuple(values)
 
     @staticmethod
     def _parse_run_metadata(run_dict: dict) -> None:
-        try:
-            run_dict['metadata'] = std_json.loads(run_dict.get('metadata') or '{}')
-        except (TypeError, ValueError):
-            run_dict['metadata'] = {}
+        for col in ('metadata', 'lock_details'):
+            try:
+                run_dict[col] = std_json.loads(run_dict.get(col) or '{}')
+            except (TypeError, ValueError):
+                run_dict[col] = {}
 
     @abstractmethod
     def create_run(self, run: TestRun) -> int:

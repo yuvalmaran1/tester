@@ -347,6 +347,15 @@ class RunExecutorMixin:
         self.test_run.station_id = self.station_id
         for key, value in self.environment_info().items():
             setattr(self.test_run, key, value)
+        lock_state = self._evaluate_station_lock(record_drift=True)
+        self.test_run.lock_status = lock_state.get('status', 'unlocked')
+        self.test_run.lock_details = {
+            'locked_by': lock_state.get('locked_by', ''),
+            'locked_at': lock_state.get('locked_at', ''),
+            'note': lock_state.get('note', ''),
+            'deviations': lock_state.get('deviations', []),
+            'manifest_hash': lock_state.get('manifest_hash', ''),
+        }
         self.metadata.set_run(self.test_run)
         self.test_run.start()
         run_id = self.db.append_run(self.test_run)
@@ -356,6 +365,13 @@ class RunExecutorMixin:
 
         self.logger.info(f"Starting Program '{self.active_program.name}'. RunID: {run_id}")
         self.logger.info(f"Station: {self.test_run.station_id}")
+        if lock_state.get('status') == 'drifted':
+            self.logger.warning(
+                "STATION CONFIGURATION DEVIATION — results are NOT valid for DUT acceptance: "
+                + "; ".join(lock_state.get('deviations', []))
+            )
+        elif lock_state.get('status') == 'unlocked':
+            self.logger.warning("Station is UNLOCKED — results are not valid for DUT acceptance")
         if self.serial_number:
             self.logger.info(f"Serial number: {self.serial_number}")
         self.logger.info(f"Config hash: {self.config_hash[:12]}…")
