@@ -1,8 +1,10 @@
 'use client';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
 import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
-import { IconButton, Tooltip } from '@mui/material';
+import PowerSettingsNewIcon from '@mui/icons-material/PowerSettingsNew';
+import { Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, IconButton, Tooltip } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
+import axios from 'axios';
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -56,6 +58,27 @@ const ADMIN_NAV = [
                 <rect x="12" y="3" width="8" height="4" rx="1" strokeWidth={2} />
                 <rect x="12" y="10" width="8" height="4" rx="1" strokeWidth={2} />
                 <rect x="12" y="17" width="8" height="4" rx="1" strokeWidth={2} />
+            </svg>
+        ),
+    },
+    {
+        href: '/station-settings',
+        label: 'Station Settings',
+        icon: (
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                    d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+        ),
+    },
+    {
+        href: '/station-lock',
+        label: 'Station Lock',
+        icon: (
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                    d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
             </svg>
         ),
     },
@@ -158,6 +181,10 @@ export default function Sidebar() {
     const [operator, setOperator] = useState(undefined); // undefined = not yet received
     const [companyName, setCompanyName] = useState('');
     const [hasCompanyLogo, setHasCompanyLogo] = useState(false);
+    const [running, setRunning] = useState(false);
+    const [shutdownOpen, setShutdownOpen] = useState(false);
+    const [shuttingDown, setShuttingDown] = useState(false);
+    const [shutdownError, setShutdownError] = useState('');
     const [hasManual, setHasManual] = useState(false);
     const [manualControls, setManualControls] = useState([]);
     const [setup, setSetup] = useState(null);
@@ -168,6 +195,7 @@ export default function Sidebar() {
             if ('company_name' in tester) setCompanyName(tester.company_name || '');
             if ('company_logo' in tester) setHasCompanyLogo(Boolean(tester.company_logo));
             if ('has_manual' in tester) setHasManual(Boolean(tester.has_manual));
+            if ('running' in tester) setRunning(Boolean(tester.running));
             if ('manual_controls' in tester) setManualControls(Array.isArray(tester.manual_controls) ? tester.manual_controls : []);
             if ('setup_required' in tester) {
                 setSetup(tester.setup_required ? {
@@ -332,29 +360,89 @@ export default function Sidebar() {
                 </div>
             )}
 
-            {/* Connection status */}
-            <div className="px-4 py-4" style={{ borderTop: `1px solid ${theme.palette.divider}` }}>
-                <div className="flex items-center gap-2.5">
-                    <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{
-                            backgroundColor: connecting
-                                ? '#f59e0b'
-                                : connected
-                                    ? '#10b981'
-                                    : '#ef4444',
-                            boxShadow: connecting
-                                ? '0 0 6px #f59e0b'
-                                : connected
-                                    ? '0 0 6px #10b981'
-                                    : '0 0 6px #ef4444',
-                        }}
-                    />
-                    <span className="text-xs font-medium" style={{ color: theme.palette.text.secondary }}>
-                        {connecting ? 'Connecting…' : connected ? 'System Online' : 'Disconnected'}
-                    </span>
+            {/* Connection status + Exit App */}
+            <div className="px-4 py-3" style={{ borderTop: `1px solid ${theme.palette.divider}` }}>
+                <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{
+                                backgroundColor: connecting
+                                    ? '#f59e0b'
+                                    : connected
+                                        ? '#10b981'
+                                        : '#ef4444',
+                                boxShadow: connecting
+                                    ? '0 0 6px #f59e0b'
+                                    : connected
+                                        ? '0 0 6px #10b981'
+                                        : '0 0 6px #ef4444',
+                            }}
+                        />
+                        <span className="text-xs font-medium truncate" style={{ color: theme.palette.text.secondary }}>
+                            {connecting ? 'Connecting…' : connected ? 'System Online' : 'Disconnected'}
+                        </span>
+                    </div>
+                    <Tooltip title="Exit application (stop backend)">
+                        <span>
+                            <IconButton
+                                size="small"
+                                disabled={!connected || shuttingDown}
+                                aria-label="Exit application"
+                                onClick={() => { setShutdownError(''); setShutdownOpen(true); }}
+                                sx={{
+                                    color: 'text.secondary',
+                                    '&:hover': { color: 'error.main', backgroundColor: alpha(theme.palette.error.main, 0.1) },
+                                }}
+                            >
+                                <PowerSettingsNewIcon fontSize="small" />
+                            </IconButton>
+                        </span>
+                    </Tooltip>
                 </div>
             </div>
+
+            <Dialog open={shutdownOpen} onClose={() => !shuttingDown && setShutdownOpen(false)} maxWidth="xs" fullWidth>
+                <DialogTitle>Exit Application</DialogTitle>
+                <DialogContent>
+                    <DialogContentText>
+                        {running
+                            ? 'A test run is currently in progress and will be aborted. Stop the tester backend and exit?'
+                            : 'This will stop the tester backend process. You can close the browser tab afterwards.'}
+                    </DialogContentText>
+                    {shutdownError && (
+                        <DialogContentText color="error" sx={{ mt: 1 }}>
+                            {shutdownError}
+                        </DialogContentText>
+                    )}
+                </DialogContent>
+                <DialogActions>
+                    <Button disabled={shuttingDown} onClick={() => setShutdownOpen(false)}>Cancel</Button>
+                    <Button
+                        color="error"
+                        variant="contained"
+                        disabled={shuttingDown}
+                        onClick={async () => {
+                            setShuttingDown(true);
+                            setShutdownError('');
+                            try {
+                                const resp = await axios.post('/api/app/shutdown', { force: running }, { validateStatus: () => true });
+                                if (resp.status >= 400) {
+                                    setShutdownError(resp.data?.error || `Shutdown failed (HTTP ${resp.status})`);
+                                    setShuttingDown(false);
+                                } else {
+                                    setShutdownOpen(false);
+                                }
+                            } catch (err) {
+                                setShutdownError(err?.message || 'Shutdown request failed');
+                                setShuttingDown(false);
+                            }
+                        }}
+                    >
+                        {shuttingDown ? 'Stopping…' : 'Exit Application'}
+                    </Button>
+                </DialogActions>
+            </Dialog>
         </aside>
     );
 }

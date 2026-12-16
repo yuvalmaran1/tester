@@ -1,3 +1,5 @@
+import json as std_json
+from datetime import datetime
 import psycopg2
 import psycopg2.pool
 import pyjson5 as json
@@ -12,15 +14,19 @@ class PostgreSQLDatabase(DatabaseInterface):
     """PostgreSQL database implementation with connection pooling."""
 
     RUNS_TABLE = "runs"
-    RUNS_COLS_DEF = "run_id SERIAL PRIMARY KEY, tester TEXT, tester_ver TEXT, dut TEXT, dut_desc TEXT, dut_product_id TEXT, dut_image TEXT, program TEXT, program_desc TEXT, start_date TEXT, end_date TEXT, result TEXT, log TEXT, attachment BYTEA, program_modified BOOLEAN, program_attr TEXT, operator TEXT, serial_number TEXT, config_hash TEXT, station_config_hash TEXT, station_id TEXT, hostname TEXT, framework_version TEXT, python_version TEXT, os TEXT, metadata TEXT, abort_reason TEXT, aborted_by TEXT"
-    RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by"
-    RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number, station_id, abort_reason, aborted_by"
+    RUNS_COLS_DEF = "run_id SERIAL PRIMARY KEY, tester TEXT, tester_ver TEXT, dut TEXT, dut_desc TEXT, dut_product_id TEXT, dut_image TEXT, program TEXT, program_desc TEXT, start_date TEXT, end_date TEXT, result TEXT, log TEXT, attachment BYTEA, program_modified BOOLEAN, program_attr TEXT, operator TEXT, serial_number TEXT, config_hash TEXT, station_config_hash TEXT, station_id TEXT, hostname TEXT, framework_version TEXT, python_version TEXT, os TEXT, metadata TEXT, abort_reason TEXT, aborted_by TEXT, lock_status TEXT, lock_details TEXT"
+    RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by, lock_status, lock_details"
+    RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number, station_id, abort_reason, aborted_by, lock_status"
     RESULT_TABLE = "results"
     RESULT_COLS_DEF = "result_id SERIAL PRIMARY KEY, run_id INTEGER, date TEXT, suite TEXT, name TEXT, tolerance TEXT, value TEXT, unit TEXT, result TEXT, comment TEXT, infoonly INTEGER, skip INTEGER, attr TEXT, result_type TEXT, role TEXT"
     RESULT_COLS = "run_id, date, suite, name, tolerance, value, unit, result, comment, infoonly, skip, attr, result_type, role"
     OPERATORS_TABLE = "operators"
     OPERATORS_COLS_DEF = "operator_id SERIAL PRIMARY KEY, username TEXT UNIQUE NOT NULL, display_name TEXT, password_hash TEXT, role TEXT DEFAULT 'operator', active BOOLEAN DEFAULT TRUE"
     OPERATORS_COLS = "username, display_name, password_hash, role, active"
+    STATION_LOCKS_TABLE = "station_locks"
+    STATION_LOCKS_COLS_DEF = "station_id TEXT PRIMARY KEY, locked BOOLEAN NOT NULL DEFAULT FALSE, locked_by TEXT, locked_at TEXT, note TEXT, manifest TEXT, last_seen_manifest TEXT"
+    CONFIG_HISTORY_TABLE = "config_history"
+    CONFIG_HISTORY_COLS_DEF = "id SERIAL PRIMARY KEY, timestamp TEXT NOT NULL, station_id TEXT, operator TEXT, event_type TEXT NOT NULL, summary TEXT, details TEXT"
 
     def __init__(self, config_string: str):
         """Initialize PostgreSQL database connection.
@@ -90,6 +96,10 @@ class PostgreSQLDatabase(DatabaseInterface):
 
                 # Create operators table
                 cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.OPERATORS_TABLE}({self.OPERATORS_COLS_DEF})')
+
+                # Create station locks and configuration audit history tables
+                cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.STATION_LOCKS_TABLE}({self.STATION_LOCKS_COLS_DEF})')
+                cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.CONFIG_HISTORY_TABLE}({self.CONFIG_HISTORY_COLS_DEF})')
 
                 def col_exists(table, col):
                     cursor.execute(f"""
@@ -414,6 +424,133 @@ class PostgreSQLDatabase(DatabaseInterface):
             with conn.cursor() as cursor:
                 cursor.execute(f'TRUNCATE {self.RESULT_TABLE}, {self.RUNS_TABLE} RESTART IDENTITY')
                 conn.commit()
+        finally:
+            self._return_connection(conn)
+
+    def get_station_lock(self, station_id: str) -> dict | None:
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    f'SELECT station_id, locked, locked_by, locked_at, note, manifest, last_seen_manifest '
+                    f'FROM {self.STATION_LOCKS_TABLE} WHERE station_id = %s',
+                    (station_id,),
+                )
+                row = cursor.fetchone()
+                if not row:
+                    return None
+                try:
+                    manifest = std_json.loads(row[5] or '{}')
+                except (TypeError, ValueError):
+                    manifest = {}
+                try:
+                    last_seen = std_json.loads(row[6] or '{}')
+                except (TypeError, ValueError):
+                    last_seen = {}
+                return {
+                    'station_id': row[0],
+                    'locked': bool(row[1]),
+                    'locked_by': row[2] or '',
+                    'locked_at': row[3] or '',
+                    'note': row[4] or '',
+                    'manifest': manifest,
+                    'last_seen_manifest': last_seen,
+                }
+        finally:
+            self._return_connection(conn)
+
+    def set_station_lock(self, station_id: str, locked: bool, locked_by: str,
+                         locked_at: str, note: str, manifest: dict) -> None:
+        manifest_json = std_json.dumps(manifest or {}, default=str)
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    f'INSERT INTO {self.STATION_LOCKS_TABLE} '
+                    f'(station_id, locked, locked_by, locked_at, note, manifest, last_seen_manifest) '
+                    f'VALUES (%s, %s, %s, %s, %s, %s, %s) '
+                    f'ON CONFLICT (station_id) DO UPDATE SET '
+                    f'locked=EXCLUDED.locked, locked_by=EXCLUDED.locked_by, '
+                    f'locked_at=EXCLUDED.locked_at, note=EXCLUDED.note, '
+                    f'manifest=EXCLUDED.manifest, last_seen_manifest=EXCLUDED.last_seen_manifest',
+                    (station_id, bool(locked), locked_by, locked_at, note, manifest_json, manifest_json),
+                )
+                conn.commit()
+        finally:
+            self._return_connection(conn)
+
+    def update_station_lock_last_seen(self, station_id: str, manifest: dict) -> None:
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    f'UPDATE {self.STATION_LOCKS_TABLE} SET last_seen_manifest = %s WHERE station_id = %s',
+                    (std_json.dumps(manifest or {}, default=str), station_id),
+                )
+                conn.commit()
+        finally:
+            self._return_connection(conn)
+
+    def append_config_history(self, station_id: str, operator: str, event_type: str,
+                              summary: str, details: dict | None = None) -> dict:
+        ts = datetime.now().isoformat(timespec='seconds')
+        details_json = std_json.dumps(details or {}, default=str)
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    f'INSERT INTO {self.CONFIG_HISTORY_TABLE} '
+                    f'(timestamp, station_id, operator, event_type, summary, details) '
+                    f'VALUES (%s, %s, %s, %s, %s, %s) RETURNING id',
+                    (ts, station_id, operator, event_type, summary, details_json),
+                )
+                entry_id = cursor.fetchone()[0]
+                conn.commit()
+                return {
+                    'id': entry_id,
+                    'timestamp': ts,
+                    'station_id': station_id,
+                    'operator': operator,
+                    'event_type': event_type,
+                    'summary': summary,
+                    'details': details or {},
+                }
+        finally:
+            self._return_connection(conn)
+
+    def list_config_history(self, station_id: str | None = None, limit: int = 100) -> list:
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                if station_id:
+                    cursor.execute(
+                        f'SELECT id, timestamp, station_id, operator, event_type, summary, details '
+                        f'FROM {self.CONFIG_HISTORY_TABLE} WHERE station_id = %s '
+                        f'ORDER BY id DESC LIMIT %s',
+                        (station_id, int(limit)),
+                    )
+                else:
+                    cursor.execute(
+                        f'SELECT id, timestamp, station_id, operator, event_type, summary, details '
+                        f'FROM {self.CONFIG_HISTORY_TABLE} ORDER BY id DESC LIMIT %s',
+                        (int(limit),),
+                    )
+                rows = []
+                for r in cursor.fetchall():
+                    try:
+                        det = std_json.loads(r[6] or '{}')
+                    except (TypeError, ValueError):
+                        det = {}
+                    rows.append({
+                        'id': r[0],
+                        'timestamp': r[1] or '',
+                        'station_id': r[2] or '',
+                        'operator': r[3] or '',
+                        'event_type': r[4] or '',
+                        'summary': r[5] or '',
+                        'details': det,
+                    })
+                return rows
         finally:
             self._return_connection(conn)
 

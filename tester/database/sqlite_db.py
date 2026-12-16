@@ -1,4 +1,8 @@
+import json as std_json
+import os
+import pathlib
 import sqlite3
+from datetime import datetime
 import pyjson5 as json
 from contextlib import contextmanager
 from typing import List, Dict, Any
@@ -12,15 +16,21 @@ class SQLiteDatabase(DatabaseInterface):
     """SQLite database implementation."""
 
     RUNS_TABLE = "runs"
-    RUNS_COLS_DEF = "run_id integer primary key autoincrement, tester text, tester_ver text, dut text, dut_desc text, dut_product_id text, dut_image text, program text, program_desc text, start_date text, end_date text, result text, log text, attachment blob, program_modified integer, program_attr text, operator text, serial_number text, config_hash text, station_config_hash text, station_id text, hostname text, framework_version text, python_version text, os text, metadata text, abort_reason text, aborted_by text"
-    RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by"
-    RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number, station_id, abort_reason, aborted_by"
+    RUNS_COLS_DEF = "run_id integer primary key autoincrement, tester text, tester_ver text, dut text, dut_desc text, dut_product_id text, dut_image text, program text, program_desc text, start_date text, end_date text, result text, log text, attachment blob, program_modified integer, program_attr text, operator text, serial_number text, config_hash text, station_config_hash text, station_id text, hostname text, framework_version text, python_version text, os text, metadata text, abort_reason text, aborted_by text, lock_status text, lock_details text"
+    RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by, lock_status, lock_details"
+    RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number, station_id, abort_reason, aborted_by, lock_status"
     RESULT_TABLE = "results"
     RESULT_COLS_DEF = "result_id integer primary key autoincrement, run_id integer, date text, suite text, name text, tolerance text, value text, unit text, result text, comment text, infoonly integer, skip integer, attr text, result_type text, role text"
     RESULT_COLS = "run_id, date, suite, name, tolerance, value, unit, result, comment, infoonly, skip, attr, result_type, role"
     OPERATORS_TABLE = "operators"
     OPERATORS_COLS_DEF = "operator_id integer primary key autoincrement, username text unique not null, display_name text, password_hash text, role text default 'operator', active integer default 1"
     OPERATORS_COLS = "username, display_name, password_hash, role, active"
+    STATION_LOCKS_TABLE = "station_locks"
+    STATION_LOCKS_COLS_DEF = "station_id text primary key, locked integer not null default 0, locked_by text, locked_at text, note text, manifest text, last_seen_manifest text"
+    CONFIG_HISTORY_TABLE = "config_history"
+    CONFIG_HISTORY_COLS_DEF = "id integer primary key autoincrement, timestamp text not null, station_id text, operator text, event_type text not null, summary text, details text"
+    SYNC_STATE_TABLE = "sync_state"
+    SYNC_STATE_COLS_DEF = "entity_type text primary key, last_synced_id integer not null default 0, last_sync_at text, last_error text"
 
     def __init__(self, config_string: str):
         """Initialize SQLite database connection.
@@ -39,8 +49,62 @@ class SQLiteDatabase(DatabaseInterface):
         finally:
             con.close()
 
+    def _backup_before_migration(self) -> str | None:
+        """Create a timestamped online backup of an existing SQLite DB before migrating it."""
+        if not self.db_file or self.db_file == ':memory:' or not os.path.isfile(self.db_file):
+            return None
+        if os.path.getsize(self.db_file) == 0:
+            return None
+        src = pathlib.Path(self.db_file)
+        ts = datetime.now().strftime('%Y%m%d_%H%M%S')
+        dest = src.with_name(f"{src.stem}.pre-migration-{ts}.bak")
+        self.backup_to(str(dest))
+        return str(dest)
+
+    def backup_to(self, dest_path: str) -> str:
+        """Write a consistent online snapshot of the SQLite database to *dest_path*."""
+        dest = pathlib.Path(dest_path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as src_con:
+            dst_con = sqlite3.connect(str(dest))
+            try:
+                src_con.backup(dst_con)
+            finally:
+                dst_con.close()
+        return str(dest)
+
     def _init_tables(self):
-        """Initialize database tables."""
+        """Initialize database tables, backing up existing DBs before any schema migration."""
+        with self._connect() as con:
+            cursor = con.cursor()
+            cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            existing_tables = {row[0] for row in cursor.fetchall()}
+
+            needs_migration = False
+            if self.RUNS_TABLE in existing_tables:
+                cursor.execute(f"PRAGMA table_info({self.RUNS_TABLE})")
+                existing_run_cols = {col[1] for col in cursor.fetchall()}
+                required_run_cols = {
+                    'program_modified', 'program_attr', 'operator',
+                    'serial_number', 'config_hash', 'station_config_hash',
+                    *self.RUN_TRACE_COLS,
+                }
+                if not required_run_cols.issubset(existing_run_cols):
+                    needs_migration = True
+            if self.RESULT_TABLE in existing_tables:
+                cursor.execute(f"PRAGMA table_info({self.RESULT_TABLE})")
+                if 'role' not in {col[1] for col in cursor.fetchall()}:
+                    needs_migration = True
+            if self.STATION_LOCKS_TABLE in existing_tables:
+                cursor.execute(f"PRAGMA table_info({self.STATION_LOCKS_TABLE})")
+                if 'last_seen_manifest' not in {col[1] for col in cursor.fetchall()}:
+                    needs_migration = True
+
+        if needs_migration:
+            backup_path = self._backup_before_migration()
+            if backup_path:
+                print(f"Created pre-migration database backup: {backup_path}")
+
         with self._connect() as con:
             cursor = con.cursor()
 
@@ -52,6 +116,16 @@ class SQLiteDatabase(DatabaseInterface):
 
             # Create operators table
             cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.OPERATORS_TABLE}({self.OPERATORS_COLS_DEF})')
+
+            # Create station locks, configuration audit history, and upstream sync state tables
+            cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.STATION_LOCKS_TABLE}({self.STATION_LOCKS_COLS_DEF})')
+            cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.CONFIG_HISTORY_TABLE}({self.CONFIG_HISTORY_COLS_DEF})')
+            cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.SYNC_STATE_TABLE}({self.SYNC_STATE_COLS_DEF})')
+
+            cursor.execute(f"PRAGMA table_info({self.STATION_LOCKS_TABLE})")
+            lock_columns = [column[1] for column in cursor.fetchall()]
+            if 'last_seen_manifest' not in lock_columns:
+                cursor.execute(f'ALTER TABLE {self.STATION_LOCKS_TABLE} ADD COLUMN last_seen_manifest text')
 
             # Check if program_modified column exists, add it if not (migration)
             cursor.execute(f"PRAGMA table_info({self.RUNS_TABLE})")
@@ -331,6 +405,181 @@ class SQLiteDatabase(DatabaseInterface):
                 (self.RESULT_TABLE, self.RUNS_TABLE),
             )
             con.commit()
+
+    def get_station_lock(self, station_id: str) -> dict | None:
+        with self._connect() as con:
+            cursor = con.cursor()
+            cursor.execute(
+                f'SELECT station_id, locked, locked_by, locked_at, note, manifest, last_seen_manifest '
+                f'FROM {self.STATION_LOCKS_TABLE} WHERE station_id = ?',
+                (station_id,),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return None
+            try:
+                manifest = std_json.loads(row[5] or '{}')
+            except (TypeError, ValueError):
+                manifest = {}
+            try:
+                last_seen = std_json.loads(row[6] or '{}')
+            except (TypeError, ValueError):
+                last_seen = {}
+            return {
+                'station_id': row[0],
+                'locked': bool(row[1]),
+                'locked_by': row[2] or '',
+                'locked_at': row[3] or '',
+                'note': row[4] or '',
+                'manifest': manifest,
+                'last_seen_manifest': last_seen,
+            }
+
+    def set_station_lock(self, station_id: str, locked: bool, locked_by: str,
+                         locked_at: str, note: str, manifest: dict) -> None:
+        manifest_json = std_json.dumps(manifest or {}, default=str)
+        with self._connect() as con:
+            cursor = con.cursor()
+            cursor.execute(
+                f'INSERT INTO {self.STATION_LOCKS_TABLE} '
+                f'(station_id, locked, locked_by, locked_at, note, manifest, last_seen_manifest) '
+                f'VALUES (?, ?, ?, ?, ?, ?, ?) '
+                f'ON CONFLICT(station_id) DO UPDATE SET '
+                f'locked=excluded.locked, locked_by=excluded.locked_by, '
+                f'locked_at=excluded.locked_at, note=excluded.note, '
+                f'manifest=excluded.manifest, last_seen_manifest=excluded.last_seen_manifest',
+                (station_id, int(locked), locked_by, locked_at, note, manifest_json, manifest_json),
+            )
+            con.commit()
+
+    def update_station_lock_last_seen(self, station_id: str, manifest: dict) -> None:
+        with self._connect() as con:
+            cursor = con.cursor()
+            cursor.execute(
+                f'UPDATE {self.STATION_LOCKS_TABLE} SET last_seen_manifest = ? WHERE station_id = ?',
+                (std_json.dumps(manifest or {}, default=str), station_id),
+            )
+            con.commit()
+
+    def append_config_history(self, station_id: str, operator: str, event_type: str,
+                              summary: str, details: dict | None = None) -> dict:
+        ts = datetime.now().isoformat(timespec='seconds')
+        details_json = std_json.dumps(details or {}, default=str)
+        with self._connect() as con:
+            cursor = con.cursor()
+            cursor.execute(
+                f'INSERT INTO {self.CONFIG_HISTORY_TABLE} '
+                f'(timestamp, station_id, operator, event_type, summary, details) '
+                f'VALUES (?, ?, ?, ?, ?, ?)',
+                (ts, station_id, operator, event_type, summary, details_json),
+            )
+            entry_id = cursor.lastrowid
+            con.commit()
+            return {
+                'id': entry_id,
+                'timestamp': ts,
+                'station_id': station_id,
+                'operator': operator,
+                'event_type': event_type,
+                'summary': summary,
+                'details': details or {},
+            }
+
+    def list_config_history(self, station_id: str | None = None, limit: int = 100) -> list:
+        with self._connect() as con:
+            cursor = con.cursor()
+            if station_id:
+                cursor.execute(
+                    f'SELECT id, timestamp, station_id, operator, event_type, summary, details '
+                    f'FROM {self.CONFIG_HISTORY_TABLE} WHERE station_id = ? '
+                    f'ORDER BY id DESC LIMIT ?',
+                    (station_id, int(limit)),
+                )
+            else:
+                cursor.execute(
+                    f'SELECT id, timestamp, station_id, operator, event_type, summary, details '
+                    f'FROM {self.CONFIG_HISTORY_TABLE} ORDER BY id DESC LIMIT ?',
+                    (int(limit),),
+                )
+            rows = []
+            for r in cursor.fetchall():
+                try:
+                    det = std_json.loads(r[6] or '{}')
+                except (TypeError, ValueError):
+                    det = {}
+                rows.append({
+                    'id': r[0],
+                    'timestamp': r[1] or '',
+                    'station_id': r[2] or '',
+                    'operator': r[3] or '',
+                    'event_type': r[4] or '',
+                    'summary': r[5] or '',
+                    'details': det,
+                })
+            return rows
+
+    def get_sync_cursor(self, entity_type: str) -> dict:
+        with self._connect() as con:
+            cursor = con.cursor()
+            cursor.execute(
+                f'SELECT last_synced_id, last_sync_at, last_error '
+                f'FROM {self.SYNC_STATE_TABLE} WHERE entity_type = ?',
+                (entity_type,),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return {'last_synced_id': 0, 'last_sync_at': '', 'last_error': ''}
+            return {'last_synced_id': int(row[0] or 0), 'last_sync_at': row[1] or '', 'last_error': row[2] or ''}
+
+    def set_sync_cursor(self, entity_type: str, last_synced_id: int, last_error: str = '') -> None:
+        ts = datetime.now().isoformat(timespec='seconds')
+        with self._connect() as con:
+            cursor = con.cursor()
+            cursor.execute(
+                f'INSERT INTO {self.SYNC_STATE_TABLE} (entity_type, last_synced_id, last_sync_at, last_error) '
+                f'VALUES (?, ?, ?, ?) '
+                f'ON CONFLICT(entity_type) DO UPDATE SET '
+                f'last_synced_id=excluded.last_synced_id, last_sync_at=excluded.last_sync_at, '
+                f'last_error=excluded.last_error',
+                (entity_type, int(last_synced_id), ts, last_error),
+            )
+            con.commit()
+
+    def list_completed_run_ids_after(self, after_run_id: int) -> list:
+        with self._connect() as con:
+            cursor = con.cursor()
+            cursor.execute(
+                f"SELECT run_id FROM {self.RUNS_TABLE} "
+                f"WHERE run_id > ? AND end_date IS NOT NULL AND end_date != 'None' AND result != 'UNKNOWN' "
+                f"ORDER BY run_id ASC",
+                (int(after_run_id),),
+            )
+            return [int(r[0]) for r in cursor.fetchall()]
+
+    def list_config_history_after(self, after_id: int) -> list:
+        with self._connect() as con:
+            cursor = con.cursor()
+            cursor.execute(
+                f'SELECT id, timestamp, station_id, operator, event_type, summary, details '
+                f'FROM {self.CONFIG_HISTORY_TABLE} WHERE id > ? ORDER BY id ASC',
+                (int(after_id),),
+            )
+            rows = []
+            for r in cursor.fetchall():
+                try:
+                    det = std_json.loads(r[6] or '{}')
+                except (TypeError, ValueError):
+                    det = {}
+                rows.append({
+                    'id': r[0],
+                    'timestamp': r[1] or '',
+                    'station_id': r[2] or '',
+                    'operator': r[3] or '',
+                    'event_type': r[4] or '',
+                    'summary': r[5] or '',
+                    'details': det,
+                })
+            return rows
 
     def close(self) -> None:
         """Close database connection (no-op for SQLite as we use context managers)."""

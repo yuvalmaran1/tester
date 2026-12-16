@@ -271,19 +271,6 @@ export default function Home() {
 
     return (
         <SocketContext.Provider value={socket}>
-            {/* Offline overlay */}
-            <Backdrop
-                open={!isOnline}
-                sx={{ color: '#fff', zIndex: 9999, backdropFilter: 'blur(4px)', backgroundColor: 'var(--overlay)' }}
-            >
-                <div className="text-center space-y-4">
-                    <CircularProgress color="inherit" size={48} />
-                    <p className="text-white font-medium">
-                        {connecting ? 'Connecting to Test Framework…' : 'Backend Disconnected'}
-                    </p>
-                </div>
-            </Backdrop>
-
             <LogModal open={showLog} handleClose={() => setShowLog(false)} log={log} />
             <TestDialog onClose={handleDialogClose} data={_.get(tester, 'dialog', {})} />
 

@@ -1,7 +1,7 @@
 'use client';
 import * as React from 'react';
 import { socket } from '../socket';
-import StationConfigForm from '../components/StationConfigForm';
+import UpstreamSyncPanel from '../components/UpstreamSyncPanel';
 
 const FIELD = ({ label, children }) => (
     <div style={{ marginBottom: '0.75rem' }}>
@@ -368,18 +368,7 @@ export default function AdminPage() {
                 />
             ))}
 
-            <div style={{ color: 'var(--text-primary)', fontWeight: 700, fontSize: '1.1rem', margin: '2rem 0 0.25rem' }}>
-                Station Settings
-            </div>
-            <div style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', marginBottom: '1rem' }}>
-                Hardware settings for this station (<code>station.json</code>). Saving keeps a backup of the
-                previous file, re-initializes the hardware and is recorded with every subsequent run.
-            </div>
-            <div style={{
-                background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 8, padding: '1rem',
-            }}>
-                <StationConfigForm />
-            </div>
+            <UpstreamSyncPanel />
 
             <ClearDatabaseSection />
         </div>

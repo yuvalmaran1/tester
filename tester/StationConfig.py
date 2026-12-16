@@ -53,6 +53,24 @@ class StationConfig(BaseModel):
                     'Leave blank to use the computer name.')
     ui_theme: Literal['light', 'dark'] = Field(
         'light', title='UI theme', description='Initial light/dark mode of the web UI')
+    upstream_pg_host: str = Field(
+        '', title='Upstream PostgreSQL host',
+        description='Central PostgreSQL server hostname or IP for syncing runs and audit logs. Leave blank to disable.')
+    upstream_pg_port: int = Field(
+        5432, ge=1, le=65535, title='Upstream PostgreSQL port',
+        description='TCP port of the central PostgreSQL server (default 5432).')
+    upstream_pg_database: str = Field(
+        '', title='Upstream PostgreSQL database',
+        description='Database name on the central PostgreSQL server.')
+    upstream_pg_user: str = Field(
+        '', title='Upstream PostgreSQL username',
+        description='Username for authenticating with the central PostgreSQL server.')
+    upstream_pg_password: SecretStr = Field(
+        default=SecretStr(''), title='Upstream PostgreSQL password',
+        description='Password for the central PostgreSQL server (never sent back to the browser).')
+    upstream_sync_interval_s: int = Field(
+        300, ge=0, le=86400, title='Upstream sync interval (s)',
+        description='Seconds between automatic background syncs to PostgreSQL (0 = manual sync only).')
 
 
 # ── station.json file handling ─────────────────────────────────────────────────

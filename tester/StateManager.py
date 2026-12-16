@@ -128,6 +128,7 @@ class StateManagerMixin:
             "company_logo": self._get_company_logo_handler() is not None,
             "has_manual": self._get_manual_handler() is not None,
             "manual_controls": self._visible_manual_controls(),
+            "station_lock": getattr(self, "station_lock_state", None),
         }
         if emit:
             self._emit_coalesced(TesterRequest.Tester.value, 'tester')

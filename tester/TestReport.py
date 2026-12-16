@@ -348,8 +348,98 @@ class TestReport:
         station_row = Table([[station_panel, "", stopped_panel]], colWidths=[121 * mm, 4 * mm, 121 * mm],
                             style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
 
-        story = [header, Spacer(1, 4 * mm), stats, Spacer(1, 4 * mm), details,
-                 Spacer(1, 4 * mm), station_row]
+        story = [header, Spacer(1, 4 * mm)]
+
+        lock_status = getattr(self.run, "lock_status", "") or ""
+        lock_details = getattr(self.run, "lock_details", None) or {}
+        if lock_status == "drifted":
+            devs = lock_details.get("deviations") or []
+            dev_text = "; ".join(str(d) for d in devs) if devs else "Configuration or files changed since lock"
+            banner_title = ParagraphStyle(
+                "LockBannerRedTitle", parent=body_style, fontName=self.PDF_FONT_BOLD,
+                fontSize=10.5, leading=13, textColor=colors.HexColor("#991b1b"),
+            )
+            banner_body = ParagraphStyle(
+                "LockBannerRedBody", parent=body_style, fontSize=8.75, leading=11.5,
+                textColor=colors.HexColor("#7f1d1d"),
+            )
+            banner = Table(
+                [[[
+                    Paragraph("CONFIGURATION DEVIATION — DO NOT ACCEPT DUT", banner_title),
+                    Paragraph(
+                        f"Station was sealed by {escape(lock_details.get('locked_by') or 'admin')} "
+                        f"({escape(lock_details.get('locked_at') or '-')}), but drifted: {escape(dev_text)}",
+                        banner_body,
+                    ),
+                ]]],
+                colWidths=[246 * mm],
+                style=TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#fef2f2")),
+                    ("BOX", (0, 0), (-1, -1), 1.4, colors.HexColor("#dc2626")),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 4 * mm),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 4 * mm),
+                    ("TOPPADDING", (0, 0), (-1, -1), 3 * mm),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3 * mm),
+                ]),
+            )
+            story.extend([banner, Spacer(1, 4 * mm)])
+        elif lock_status == "unlocked":
+            banner_title = ParagraphStyle(
+                "LockBannerAmberTitle", parent=body_style, fontName=self.PDF_FONT_BOLD,
+                fontSize=10.5, leading=13, textColor=colors.HexColor("#92400e"),
+            )
+            banner_body = ParagraphStyle(
+                "LockBannerAmberBody", parent=body_style, fontSize=8.75, leading=11.5,
+                textColor=colors.HexColor("#78350f"),
+            )
+            banner = Table(
+                [[[
+                    Paragraph("UNQUALIFIED / UNLOCKED STATION — NOT FOR DUT ACCEPTANCE", banner_title),
+                    Paragraph(
+                        "This station was not locked by an administrator when this run executed. "
+                        "Results may not be used for formal DUT acceptance.",
+                        banner_body,
+                    ),
+                ]]],
+                colWidths=[246 * mm],
+                style=TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#fffbeb")),
+                    ("BOX", (0, 0), (-1, -1), 1.2, colors.HexColor("#d97706")),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 4 * mm),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 4 * mm),
+                    ("TOPPADDING", (0, 0), (-1, -1), 3 * mm),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3 * mm),
+                ]),
+            )
+            story.extend([banner, Spacer(1, 4 * mm)])
+        elif lock_status == "locked":
+            seal_style = ParagraphStyle(
+                "LockBannerGreen", parent=body_style, fontSize=8.5, leading=11,
+                textColor=colors.HexColor("#065f46"),
+            )
+            note = lock_details.get("note") or ""
+            note_part = f" · Note: {escape(note)}" if note else ""
+            seal = Table(
+                [[Paragraph(
+                    f"<b>STATION SEAL VERIFIED</b> — Locked by {escape(lock_details.get('locked_by') or 'admin')} "
+                    f"at {escape(lock_details.get('locked_at') or '-')} "
+                    f"(manifest {escape(lock_details.get('manifest_hash') or '-')}){note_part}",
+                    seal_style,
+                )]],
+                colWidths=[246 * mm],
+                style=TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#ecfdf5")),
+                    ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#059669")),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 4 * mm),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 4 * mm),
+                    ("TOPPADDING", (0, 0), (-1, -1), 2 * mm),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 2 * mm),
+                ]),
+            )
+            story.extend([seal, Spacer(1, 4 * mm)])
+
+        story.extend([stats, Spacer(1, 4 * mm), details,
+                      Spacer(1, 4 * mm), station_row])
 
         if self.run.program_attr:
             story.append(Paragraph("Program Attributes", heading_style))
@@ -792,6 +882,48 @@ class TestReport:
 
     # ------------------------------------------------------- program sections
 
+    def _generate_lock_banner_html(self):
+        lock_status = getattr(self.run, 'lock_status', '') or ''
+        details = getattr(self.run, 'lock_details', None) or {}
+        if lock_status == 'drifted':
+            devs = details.get('deviations') or []
+            items = ''.join(f'<li>{escape(str(d))}</li>' for d in devs)
+            dev_block = f'<ul style="margin:.45rem 0 0 1.25rem;font-size:.82rem">{items}</ul>' if items else ''
+            return (
+                '<div style="background:#fef2f2;border:2px solid #dc2626;color:#991b1b;'
+                'border-radius:10px;padding:1rem 1.25rem;margin-bottom:1.25rem">'
+                '<div style="font-weight:800;font-size:1rem;letter-spacing:.02em">'
+                '&#9888; CONFIGURATION DEVIATION — DO NOT ACCEPT DUT</div>'
+                f'<div style="font-size:.85rem;margin-top:.25rem;color:#7f1d1d">'
+                f'Station was locked by <strong>{escape(details.get("locked_by") or "admin")}</strong> '
+                f'({escape(details.get("locked_at") or "—")}), but changes were detected since lock:</div>'
+                f'{dev_block}</div>\n'
+            )
+        if lock_status == 'unlocked':
+            return (
+                '<div style="background:#fffbeb;border:2px solid #d97706;color:#92400e;'
+                'border-radius:10px;padding:1rem 1.25rem;margin-bottom:1.25rem">'
+                '<div style="font-weight:800;font-size:1rem;letter-spacing:.02em">'
+                '&#9888; UNQUALIFIED / UNLOCKED STATION — NOT FOR DUT ACCEPTANCE</div>'
+                '<div style="font-size:.85rem;margin-top:.25rem;color:#78350f">'
+                'This station was not locked by an administrator when this run executed. '
+                'Even passing results must not be used for formal DUT acceptance.</div>'
+                '</div>\n'
+            )
+        if lock_status == 'locked':
+            note = details.get('note') or ''
+            note_html = f' · Note: <em>{escape(note)}</em>' if note else ''
+            return (
+                '<div style="background:#ecfdf5;border:1px solid #059669;color:#065f46;'
+                'border-radius:8px;padding:.65rem 1rem;margin-bottom:1.25rem;font-size:.82rem">'
+                f'<strong>&#10003; STATION SEAL VERIFIED</strong> — Locked by '
+                f'<strong>{escape(details.get("locked_by") or "admin")}</strong> at '
+                f'{escape(details.get("locked_at") or "—")} '
+                f'(manifest <span class="text-mono">{escape(details.get("manifest_hash") or "—")}</span>)'
+                f'{note_html}</div>\n'
+            )
+        return ''
+
     def _get_program_modification_indicator(self):
         if not hasattr(self.run, 'program_modified') or not self.run.program_modified:
             return ''
@@ -1160,6 +1292,7 @@ html[data-theme="dark"] .theme-toggle .icon-moon{display:none}
         start_str    = self.run.start_date.strftime('%H:%M:%S  %d/%m/%Y')
         dur_str      = self._format_duration(self.run.start_date, self.run.end_date)
         operator_str = getattr(self.run, 'operator', '') or '—'
+        lock_banner_html = self._generate_lock_banner_html()
         stopped_html = self._generate_stopped_html()
         station_html = self._generate_station_html(tester_ver, fw_ver)
         metadata_html = self._generate_metadata_html()
@@ -1207,6 +1340,7 @@ html[data-theme="dark"] .theme-toggle .icon-moon{display:none}
 
             # ── Body ──
             f'<div class="container">\n'
+            f'{lock_banner_html}'
 
             # Stats
             f'<div class="stats-grid">{stats_html}</div>\n'
