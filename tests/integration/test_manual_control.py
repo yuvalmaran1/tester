@@ -323,3 +323,48 @@ def test_execute_checkboxes_restricted_to_admin(tmp_path):
         "type": "testcase",
     })
     assert tc.config.skip is True
+
+
+def test_dialog_grants_manual_controls_during_run_including_non_admin(tmp_path):
+    tester = _make_control_tester(tmp_path, require_login=True)
+    client = tester.interface.app.test_client()
+
+    tester.db.add_operator("op1", "Operator One", hash_password("secret"), "operator")
+    tester._login_handler({"username": "op1", "password": "secret"})
+
+    # Outside a dialog, regular operator cannot access admin-only fake-psu
+    assert client.get("/api/controls/fake-psu").status_code == 403
+
+    tester.running = True
+    try:
+        # Without a dialog grant, active run still blocks manual control
+        assert client.post("/api/controls/fixture-led/actions/blink", json={}).status_code == 409
+
+        # Opening a dialog granting fake-psu allows even a non-admin operator to use it during the run
+        tester.dialog.display_non_blocking(
+            title="Manual Operation",
+            manual_controls=["fake-psu"],
+            responses=[tester.dialog.Response.Exit],
+        )
+        encoded = tester.dialog.encode()
+        assert encoded["manual_controls"] == ["fake-psu"]
+        assert encoded["responses"] == ["Exit"]
+
+        assert client.get("/api/controls/fake-psu").status_code == 200
+        resp = client.post("/api/controls/fake-psu/actions/set_voltage", json={"volts": 12.5})
+        assert resp.status_code == 200
+        assert resp.get_json()["success"] is True
+        assert client.get("/api/controls/fake-psu/readings").status_code == 200
+        assert client.post("/api/controls/fake-psu/console", json={"command": "*IDN?"}).status_code == 200
+
+        # Non-granted controls remain blocked during the run
+        assert client.post("/api/controls/fixture-led/actions/blink", json={}).status_code == 409
+
+        # Closing the dialog revokes the grant immediately
+        tester.dialog.close()
+        assert client.get("/api/controls/fake-psu").status_code == 403
+        assert client.post("/api/controls/fake-psu/actions/set_voltage", json={"volts": 5.0}).status_code == 403
+    finally:
+        tester.dialog.close()
+        tester.running = False
+

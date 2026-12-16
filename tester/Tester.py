@@ -954,9 +954,14 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
             if ctrl is not None and ctrl.id not in self._manual_controls:
                 self.register_manual_control(ctrl)
 
+    def _dialog_allows_control(self, control_id: str) -> bool:
+        return self.running and control_id in self.dialog.active_manual_controls()
+
     def _control_allowed(self, control: ManualControl) -> bool:
         if not self._is_authenticated():
             return False
+        if self._dialog_allows_control(control.id):
+            return True
         if control.admin_only:
             return self._is_admin()
         return True
@@ -969,11 +974,11 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         ]
 
     @contextmanager
-    def _enter_manual_op(self):
+    def _enter_manual_op(self, control_id: str | None = None):
         with self._run_state_lock:
             if self.setup_required:
                 raise PermissionError(self.setup_error or "Station setup required")
-            if self.running:
+            if self.running and not (control_id and control_id in self.dialog.active_manual_controls()):
                 raise RuntimeError("Manual control is disabled while a test run is in progress")
             if self.station_busy:
                 raise RuntimeError("Manual control is disabled while station configuration is being applied")
@@ -1008,7 +1013,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         if err:
             return {"error": err}, status
         try:
-            with self._enter_manual_op():
+            with self._enter_manual_op(control_id):
                 return ctrl.read_all(names=names), 200
         except PermissionError as exc:
             return {"error": str(exc)}, 503
@@ -1021,7 +1026,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
             return {"success": False, "error": err}, status
         user = (self.current_operator or {}).get('username', 'unknown')
         try:
-            with self._enter_manual_op():
+            with self._enter_manual_op(control_id):
                 self.logger.info(f"Manual action [{user}] {control_id}.{action_name}({params or {}})")
                 res = ctrl.invoke_action(action_name, params)
                 return res, 400 if res.get("errors") else 200
@@ -1038,7 +1043,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
             return {"success": False, "error": err}, status
         user = (self.current_operator or {}).get('username', 'unknown')
         try:
-            with self._enter_manual_op():
+            with self._enter_manual_op(control_id):
                 self.logger.info(f"Manual console [{user}] {control_id}: {command}")
                 return ctrl.invoke_console(command), 200
         except KeyError as exc:
