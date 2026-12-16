@@ -8,6 +8,7 @@ Contains all methods responsible for building and pushing UI state:
 """
 
 import threading
+import time
 from datetime import datetime, timedelta
 from importlib.metadata import version
 
@@ -22,6 +23,59 @@ class StateManagerMixin:
     run_attr, status_str, test_stats, version, name, description,
     dialog, interface, logger.
     """
+
+    _EMIT_COALESCE_S = 0.1
+
+    def _ensure_emit_coalescer(self):
+        if not hasattr(self, '_emit_lock'):
+            self._emit_lock = threading.Lock()
+            self._last_emit_time = {}
+            self._pending_emit_timers = {}
+
+    def _emit_coalesced(self, event_name: str, state_key: str, *, force: bool = False):
+        """Emit an idempotent state slice, coalescing rapid bursts during a run.
+
+        Because ``tester`` and ``run`` payloads are full snapshots, dropping
+        intermediate frames during a fast run prevents WebSocket / UI backlog
+        on slower clients. Idle transitions, forced flushes, and visible
+        dialogs always emit immediately.
+        """
+        self._ensure_emit_coalescer()
+        dialog_open = state_key == 'tester' and bool(getattr(getattr(self, 'dialog', None), 'show', False))
+        immediate = force or not getattr(self, 'running', False) or dialog_open
+
+        with self._emit_lock:
+            now = time.monotonic()
+            last = self._last_emit_time.get(event_name, 0.0)
+            elapsed = now - last
+
+            if immediate or elapsed >= self._EMIT_COALESCE_S:
+                pending = self._pending_emit_timers.pop(event_name, None)
+                if pending is not None:
+                    pending.cancel()
+                self._last_emit_time[event_name] = now
+                payload = self.state.get(state_key)
+                should_emit = True
+            else:
+                should_emit = False
+                if event_name not in self._pending_emit_timers:
+                    delay = max(0.01, self._EMIT_COALESCE_S - elapsed)
+
+                    def _flush():
+                        with self._emit_lock:
+                            self._pending_emit_timers.pop(event_name, None)
+                            self._last_emit_time[event_name] = time.monotonic()
+                            latest = self.state.get(state_key)
+                        if latest is not None:
+                            self.interface.emit_event(event_name, latest)
+
+                    timer = threading.Timer(delay, _flush)
+                    timer.daemon = True
+                    self._pending_emit_timers[event_name] = timer
+                    timer.start()
+
+        if should_emit and payload is not None:
+            self.interface.emit_event(event_name, payload)
 
     def _timer_update(self):
         if self.running:
@@ -76,7 +130,7 @@ class StateManagerMixin:
             "manual_controls": self._visible_manual_controls(),
         }
         if emit:
-            self.interface.emit_event(TesterRequest.Tester.value, self.state['tester'])
+            self._emit_coalesced(TesterRequest.Tester.value, 'tester')
 
     def _update_duts(self, emit=True):
         self.state['duts'] = [d.name for d in self.duts]
@@ -153,11 +207,11 @@ class StateManagerMixin:
                 else:
                     t['Time'] = str(timedelta(seconds=0))
             if emit:
-                self.interface.emit_event(TesterRequest.RunState.value, self.state['run'])
+                self._emit_coalesced(TesterRequest.RunState.value, 'run')
         else:
             self.state['run'] = []
             if emit:
-                self.interface.emit_event(TesterRequest.RunState.value, self.state['run'])
+                self._emit_coalesced(TesterRequest.RunState.value, 'run', force=True)
 
     def _generate_state(self) -> dict:
         self.state = {}

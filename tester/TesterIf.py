@@ -5,6 +5,7 @@ from enum import Enum
 import os
 import pathlib
 import pyjson5 as json
+import threading
 from time import sleep
 from .TestLogger import TestLogger
 from logging import StreamHandler
@@ -543,10 +544,30 @@ class TesterIf:
 
 
 class SocketLogHandler(StreamHandler):
+    _FLUSH_INTERVAL_S = 0.1
+
     def __init__(self, interface):
         StreamHandler.__init__(self)
         self.interface = interface
+        self._buf_lock = threading.Lock()
+        self._buf = []
+        self._timer = None
+
+    def _flush_buf(self):
+        with self._buf_lock:
+            self._timer = None
+            if not self._buf:
+                return
+            batch = ''.join(self._buf)
+            self._buf.clear()
+        self.interface.emit_event(TesterRequest.Log.value, batch)
 
     def emit(self, record):
         msg = self.format(record) + '\n'
-        self.interface.emit_event(TesterRequest.Log.value, msg)
+        with self._buf_lock:
+            self._buf.append(msg)
+            if self._timer is None:
+                timer = threading.Timer(self._FLUSH_INTERVAL_S, self._flush_buf)
+                timer.daemon = True
+                self._timer = timer
+                timer.start()

@@ -57,11 +57,107 @@ export default function Home() {
     const [showAttr, setShowAttr] = React.useState(true);
     const [serialNumber, setSerialNumber] = React.useState('');
 
+    const logRef = React.useRef([]);
+    const showLogRef = React.useRef(false);
+    showLogRef.current = showLog;
+
+    React.useEffect(() => {
+        if (showLog) {
+            setLog([...logRef.current]);
+        }
+    }, [showLog]);
+
     React.useEffect(() => calcProgress(tester), [tester]);
     React.useEffect(() => { socket.emit('get_state'); }, []);
 
     React.useEffect(() => {
-        const handleTester = (data) => { setTester(data); setSerialNumber(data?.serial_number ?? ''); };
+        // Coalesce idempotent snapshots (state / tester / run) to at most one
+        // React render per animation frame so slow clients never fall behind.
+        const pending = {
+            hasState: false,
+            state: null,
+            hasTester: false,
+            tester: null,
+            hasRun: false,
+            run: null,
+            runItems: [],
+            logDirty: false,
+        };
+        let rafId = null;
+
+        const flush = () => {
+            rafId = null;
+            if (pending.hasState) {
+                const data = pending.state;
+                pending.hasState = false;
+                pending.state = null;
+                pending.hasTester = false;
+                pending.tester = null;
+                pending.hasRun = false;
+                pending.run = null;
+                pending.runItems.length = 0;
+
+                const t = _.get(data, 'tester', {});
+                setTester(t);
+                setSerialNumber(_.get(data, 'tester.serial_number', ''));
+                setDuts(_.get(data, 'duts', []));
+                setPrograms(_.get(data, 'programs', []));
+                setActiveDut(_.get(data, 'dut', {}));
+                setActiveProgram(_.get(data, 'program', {}));
+                setShowAttr(Object.keys(_.get(data, 'program.attr_schema.properties', {})).length > 0);
+                setTestCases(_.get(data, 'program.test_cases', []));
+                logRef.current = _.get(data, 'log', []);
+                if (showLogRef.current) setLog([...logRef.current]);
+                setRun(_.get(data, 'run', []));
+                pending.logDirty = false;
+                return;
+            }
+
+            if (pending.hasTester) {
+                const t = pending.tester;
+                pending.hasTester = false;
+                pending.tester = null;
+                setTester(t);
+                setSerialNumber(t?.serial_number ?? '');
+            }
+
+            if (pending.hasRun) {
+                const nextRun = pending.run;
+                pending.hasRun = false;
+                pending.run = null;
+                pending.runItems.length = 0;
+                setRun(nextRun);
+            } else if (pending.runItems.length > 0) {
+                const items = pending.runItems.splice(0, pending.runItems.length);
+                setRun(prev => {
+                    const n = [...prev];
+                    for (const { idx, item } of items) n[idx] = item;
+                    return n;
+                });
+            }
+
+            if (pending.logDirty) {
+                pending.logDirty = false;
+                if (showLogRef.current) {
+                    setLog([...logRef.current]);
+                }
+            }
+        };
+
+        const scheduleFlush = () => {
+            if (rafId !== null) return;
+            if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+                rafId = window.requestAnimationFrame(flush);
+            } else {
+                flush();
+            }
+        };
+
+        const handleTester = (data) => {
+            pending.hasTester = true;
+            pending.tester = data;
+            scheduleFlush();
+        };
         const handleActiveDut = (data) => setActiveDut(data);
         const handleActiveProgram = (data) => {
             setActiveProgram(data);
@@ -73,24 +169,35 @@ export default function Home() {
                 tc.id === data.test_id ? { ...tc, execute: data.execute } : tc
             ));
         };
-        const handleLog = (data) => setLog(curr => [...curr, data]);
-        const handleRun = (data) => setRun(data);
-        const handleRunItem = (data) => {
-            setRun(prev => { const n = [...prev]; n[data.idx] = data.item; return n; });
+        const handleLog = (data) => {
+            if (Array.isArray(data)) {
+                logRef.current.push(...data);
+            } else if (data) {
+                logRef.current.push(data);
+            }
+            if (showLogRef.current) {
+                pending.logDirty = true;
+                scheduleFlush();
+            }
         };
-        const handleLogClear = () => setLog([]);
+        const handleRun = (data) => {
+            pending.hasRun = true;
+            pending.run = data;
+            pending.runItems.length = 0;
+            scheduleFlush();
+        };
+        const handleRunItem = (data) => {
+            pending.runItems.push(data);
+            scheduleFlush();
+        };
+        const handleLogClear = () => {
+            logRef.current = [];
+            setLog([]);
+        };
         const handleState = (data) => {
-            const t = _.get(data, 'tester', {});
-            setTester(t);
-            setSerialNumber(_.get(data, 'tester.serial_number', ''));
-            setDuts(_.get(data, 'duts', []));
-            setPrograms(_.get(data, 'programs', []));
-            setActiveDut(_.get(data, 'dut', {}));
-            setActiveProgram(_.get(data, 'program', {}));
-            setShowAttr(Object.keys(_.get(data, 'program.attr_schema.properties', {})).length > 0);
-            setTestCases(_.get(data, 'program.test_cases', []));
-            setLog(_.get(data, 'log', []));
-            setRun(_.get(data, 'run', []));
+            pending.hasState = true;
+            pending.state = data;
+            scheduleFlush();
         };
 
         socket.on('state', handleState);
@@ -104,6 +211,9 @@ export default function Home() {
         socket.on('test_execute_state', handleTestExecuteState);
 
         return () => {
+            if (rafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+                window.cancelAnimationFrame(rafId);
+            }
             socket.off('state', handleState);
             socket.off('tester', handleTester);
             socket.off('log', handleLog);
@@ -114,7 +224,7 @@ export default function Home() {
             socket.off('log_clear', handleLogClear);
             socket.off('test_execute_state', handleTestExecuteState);
         };
-    });
+    }, []);
 
     const handleSerialChange = (val) => {
         setSerialNumber(val);
@@ -129,7 +239,10 @@ export default function Home() {
         socket.emit('set_program', { program });
         setTestCases([]);
     };
-    const handleTestExecuteChange = (data) => socket.emit('test_execute_state', data);
+    const handleTestExecuteChange = React.useCallback(
+        (data) => socket.emit('test_execute_state', data),
+        []
+    );
 
     const runProgram = () => {
         socket.emit(_.get(tester, 'running', false) ? 'stop_run' : 'start_run');

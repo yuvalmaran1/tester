@@ -7,8 +7,10 @@ export default function LogModal({ open, handleClose, log }) {
     const endRef = React.useRef(null);
 
     React.useEffect(() => {
-        endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-    }, [log]);
+        if (open) {
+            endRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
+        }
+    }, [open, log]);
 
     return (
         <Modal

@@ -14,7 +14,7 @@ const RESULT_META = {
 };
 const DEFAULT_META = { color: 'var(--text-secondary)', bg: 'rgba(139,158,176,0.08)', border: 'rgba(139,158,176,0.2)', label: '—' };
 
-export default function TestResultRow({ row, active, testCases = [], onExecuteChange, disabled = false, disabledReason }) {
+function TestResultRow({ row, active, testCases = [], onExecuteChange, disabled = false, disabledReason }) {
     const [showPlot, setShowPlot] = React.useState(false);
     const [plotData, setPlotData] = React.useState({});
     const myRef = React.useRef(null);
@@ -26,8 +26,8 @@ export default function TestResultRow({ row, active, testCases = [], onExecuteCh
     }, [row]);
 
     React.useEffect(() => {
-        if (active && myRef.current) {
-            myRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (active && myRef.current && typeof myRef.current.scrollIntoView === 'function') {
+            myRef.current.scrollIntoView({ behavior: 'auto', block: 'nearest' });
         }
     }, [active]);
 
@@ -157,3 +157,25 @@ export default function TestResultRow({ row, active, testCases = [], onExecuteCh
         </React.Fragment>
     );
 }
+
+const ROW_FIELDS = ['Time', 'Suite', 'Name', 'Min', 'Value', 'Max', 'Unit', 'Result', 'Comment'];
+
+function areRowPropsEqual(prev, next) {
+    if (
+        prev.active !== next.active ||
+        prev.disabled !== next.disabled ||
+        prev.disabledReason !== next.disabledReason ||
+        prev.onExecuteChange !== next.onExecuteChange ||
+        prev.testCases !== next.testCases
+    ) {
+        return false;
+    }
+    if (prev.row === next.row) return true;
+    if (!prev.row || !next.row) return false;
+    for (const key of ROW_FIELDS) {
+        if (prev.row[key] !== next.row[key]) return false;
+    }
+    return _.isEqual(prev.row.PlotData, next.row.PlotData);
+}
+
+export default React.memo(TestResultRow, areRowPropsEqual);

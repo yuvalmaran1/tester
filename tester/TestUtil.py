@@ -73,6 +73,8 @@ class TestDialog(metaclass=Singleton):
         Cancel = auto()
         Yes = auto()
         No = auto()
+        Done = auto()
+        Exit = auto()
 
     def __init__(self):
         self._lock = RLock()
@@ -88,6 +90,7 @@ class TestDialog(metaclass=Singleton):
         self.uischema = None
         self.defaults = {}
         self.image_max_width = 100
+        self.manual_controls: list[str] = []
         self.timeout = 30
         self.response = None
         self.response_data = None
@@ -120,7 +123,7 @@ class TestDialog(metaclass=Singleton):
         return markdown, images
 
     def _open(self, title, text, markdown_file, schema, defaults, timeout, responses,
-              close_on_response, uischema, image_max_width):
+              close_on_response, uischema, image_max_width, manual_controls=None):
         markdown, markdown_images = self._load_markdown(markdown_file)
         with self._lock:
             self.title = title
@@ -132,6 +135,7 @@ class TestDialog(metaclass=Singleton):
             self.uischema = uischema
             self.defaults = defaults
             self.image_max_width = max(1, min(100, int(image_max_width)))
+            self.manual_controls = [str(c) for c in (manual_controls or []) if c]
             self.timeout = timeout
             self.response = None
             self.response_data = None
@@ -142,6 +146,11 @@ class TestDialog(metaclass=Singleton):
             self.show = True
         TestLogger().debug(f'displaying dialog. title: "{self.title}". timeout: {self.timeout}sec.')
 
+    def active_manual_controls(self) -> frozenset[str]:
+        """Return control IDs granted by the currently open dialog, if any."""
+        with self._lock:
+            return frozenset(self.manual_controls) if self.show else frozenset()
+
     def submit_response(self, response, response_data=None):
         """Record an operator response without necessarily hiding the dialog."""
         with self._lock:
@@ -149,17 +158,20 @@ class TestDialog(metaclass=Singleton):
             self.response_data = response_data
             if self._close_on_response:
                 self.show = False
+                self.manual_controls = []
             self._response_event.set()
 
     def close(self):
         """Hide the dialog and release any thread waiting for a response."""
         with self._lock:
             self.show = False
+            self.manual_controls = []
             self._response_event.set()
 
     def display(self, title: str = '', text: str = '', schema: dict = None,
                 defaults=None, timeout=30, responses=None, markdown_file=None,
-                uischema: dict = None, image_max_width: int = 100) -> dict:
+                uischema: dict = None, image_max_width: int = 100,
+                manual_controls: list[str] | None = None) -> dict:
         """Display a dialog and block until the operator responds or it times out."""
         self._open(
             title,
@@ -172,16 +184,19 @@ class TestDialog(metaclass=Singleton):
             close_on_response=True,
             uischema=uischema,
             image_max_width=image_max_width,
+            manual_controls=manual_controls,
         )
         self._response_event.wait(None if self.timeout == 0 else self.timeout)
         TestLogger().debug(f'dialog closed. response: "{self.response}". data: {self.response_data}')
         with self._lock:
             self.show = False
+            self.manual_controls = []
         return self.response
 
     def display_non_blocking(self, title: str = '', text: str = '', schema: dict = None,
                              defaults=None, timeout=0, responses=None, markdown_file=None,
-                             uischema: dict = None, image_max_width: int = 100):
+                             uischema: dict = None, image_max_width: int = 100,
+                             manual_controls: list[str] | None = None):
         """Display an interactive dialog and return immediately.
 
         Submitted responses leave the dialog open. Call ``wait_for_response`` or
@@ -199,6 +214,7 @@ class TestDialog(metaclass=Singleton):
             close_on_response=False,
             uischema=uischema,
             image_max_width=image_max_width,
+            manual_controls=manual_controls,
         )
         return self
 
@@ -214,7 +230,7 @@ class TestDialog(metaclass=Singleton):
 
     def update(self, *, title=None, text=None, markdown_file=None, schema=None,
                uischema=None, defaults=None, responses=None, progress=None,
-               image_max_width=None):
+               image_max_width=None, manual_controls=None):
         """Update visible dialog content without closing or reopening it."""
         markdown = markdown_images = None
         if markdown_file is not None:
@@ -239,6 +255,8 @@ class TestDialog(metaclass=Singleton):
                 self.progress = max(0, min(100, progress))
             if image_max_width is not None:
                 self.image_max_width = max(1, min(100, int(image_max_width)))
+            if manual_controls is not None:
+                self.manual_controls = [str(c) for c in manual_controls if c]
 
     def encode(self):
         with self._lock:
@@ -259,6 +277,7 @@ class TestDialog(metaclass=Singleton):
                 "uischema": self.uischema,
                 "defaults": self.defaults,
                 "image_max_width": self.image_max_width,
+                "manual_controls": list(self.manual_controls),
                 "timeout": self.timeout,
                 "progress": progress,
             }

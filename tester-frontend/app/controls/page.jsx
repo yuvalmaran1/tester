@@ -88,7 +88,7 @@ function ControlsPageContent() {
             : '';
 
     return (
-        <Box sx={{ p: 3, maxWidth: 1280, mx: 'auto' }}>
+        <Box sx={{ p: 2, maxWidth: 1440, mx: 'auto' }}>
             {loading && !descriptor ? (
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: 4 }}>
                     <CircularProgress size={22} />
