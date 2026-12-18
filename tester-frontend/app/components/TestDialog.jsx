@@ -308,7 +308,7 @@ export default function TestDialog(props) {
                                 }}>
                                     <JsonForms
                                         schema={_.get(data, 'schema', { "type": "object", "properties": {} })}
-                                        uischema={_.get(data, 'uischema', undefined)}
+                                        uischema={_.get(data, 'uischema') || undefined}
                                         data={responseData}
                                         renderers={materialRenderers}
                                         cells={materialCells}

@@ -1,5 +1,6 @@
 'use client';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import PowerSettingsNewIcon from '@mui/icons-material/PowerSettingsNew';
 import { Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, IconButton, Tooltip } from '@mui/material';
@@ -188,6 +189,9 @@ export default function Sidebar() {
     const [hasManual, setHasManual] = useState(false);
     const [manualControls, setManualControls] = useState([]);
     const [setup, setSetup] = useState(null);
+    const [systemInfo, setSystemInfo] = useState(null);
+    const [stationLock, setStationLock] = useState(null);
+    const [infoOpen, setInfoOpen] = useState(false);
 
     useEffect(() => {
         const applyBranding = (tester) => {
@@ -197,6 +201,8 @@ export default function Sidebar() {
             if ('has_manual' in tester) setHasManual(Boolean(tester.has_manual));
             if ('running' in tester) setRunning(Boolean(tester.running));
             if ('manual_controls' in tester) setManualControls(Array.isArray(tester.manual_controls) ? tester.manual_controls : []);
+            if ('system_info' in tester) setSystemInfo(tester.system_info || null);
+            if ('station_lock' in tester) setStationLock(tester.station_lock || null);
             if ('setup_required' in tester) {
                 setSetup(tester.setup_required ? {
                     reason: tester.setup_reason,
@@ -242,33 +248,73 @@ export default function Sidebar() {
             <SetupScreen setup={setup} operator={operator} testerName={testerName} onLogout={handleLogout} />
 
             {/* Brand */}
-            <div style={{ borderBottom: `1px solid ${theme.palette.divider}`, padding: '1rem 1.25rem' }}>
-                <div className="flex items-center gap-3">
-                    {hasCompanyLogo ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src="/company_logo" alt={companyName || 'Company logo'}
-                            style={{ width: 34, height: 34, objectFit: 'contain', flexShrink: 0 }} />
-                    ) : (
-                        <Image src="/icon.svg" alt="logo" width={34} height={34} style={{ flexShrink: 0 }} />
-                    )}
-                    <div style={{ minWidth: 0 }}>
+            <div style={{
+                borderBottom: `1px solid ${theme.palette.divider}`,
+                padding: hasCompanyLogo ? '1.25rem 1.25rem 1.1rem' : '1rem 1.25rem',
+            }}>
+                {hasCompanyLogo ? (
+                    <div className="flex flex-col items-center text-center" style={{ gap: '0.65rem' }}>
                         <div style={{
-                            color: theme.palette.text.primary, fontWeight: 700, fontSize: '0.875rem',
-                            lineHeight: 1.25, overflow: 'hidden',
-                            textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                            width: '100%',
+                            padding: theme.palette.mode === 'dark' ? '0.45rem 0.65rem' : 0,
+                            borderRadius: theme.palette.mode === 'dark' ? '8px' : 0,
+                            backgroundColor: theme.palette.mode === 'dark' ? 'rgba(255, 255, 255, 0.95)' : 'transparent',
+                            border: theme.palette.mode === 'dark' ? '1px solid rgba(255, 255, 255, 0.16)' : 'none',
+                            transition: 'background-color 150ms ease, padding 150ms ease',
                         }}>
-                            {companyName || testerName || 'HiL Framework'}
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                                src="/company_logo"
+                                alt={companyName || 'Company logo'}
+                                style={{
+                                    width: '100%',
+                                    maxHeight: '56px',
+                                    height: 'auto',
+                                    objectFit: 'contain',
+                                    display: 'block',
+                                }}
+                            />
                         </div>
-                        <div style={{
-                            color: theme.palette.primary.main, fontSize: '0.6875rem', fontWeight: 600,
-                            textTransform: 'uppercase', letterSpacing: '0.07em',
-                            marginTop: '2px', overflow: 'hidden',
-                            textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                        }}>
-                            {companyName ? (testerName || 'Test Framework') : 'Test Framework'}
+                        <div style={{ width: '100%', minWidth: 0 }}>
+                            <div style={{
+                                color: theme.palette.text.primary, fontWeight: 700, fontSize: '0.875rem',
+                                lineHeight: 1.25, overflow: 'hidden',
+                                textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                            }}>
+                                {companyName || testerName || 'HiL Framework'}
+                            </div>
+                            <div style={{
+                                color: theme.palette.primary.main, fontSize: '0.6875rem', fontWeight: 600,
+                                textTransform: 'uppercase', letterSpacing: '0.07em',
+                                marginTop: '3px', overflow: 'hidden',
+                                textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                            }}>
+                                {companyName ? (testerName || 'Test Framework') : 'Test Framework'}
+                            </div>
                         </div>
                     </div>
-                </div>
+                ) : (
+                    <div className="flex items-center gap-3">
+                        <Image src="/icon.svg" alt="logo" width={34} height={34} style={{ flexShrink: 0 }} />
+                        <div style={{ minWidth: 0 }}>
+                            <div style={{
+                                color: theme.palette.text.primary, fontWeight: 700, fontSize: '0.875rem',
+                                lineHeight: 1.25, overflow: 'hidden',
+                                textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                            }}>
+                                {companyName || testerName || 'HiL Framework'}
+                            </div>
+                            <div style={{
+                                color: theme.palette.primary.main, fontSize: '0.6875rem', fontWeight: 600,
+                                textTransform: 'uppercase', letterSpacing: '0.07em',
+                                marginTop: '2px', overflow: 'hidden',
+                                textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                            }}>
+                                {companyName ? (testerName || 'Test Framework') : 'Test Framework'}
+                            </div>
+                        </div>
+                    </div>
+                )}
             </div>
 
                 {/* Nav links */}
@@ -311,7 +357,17 @@ export default function Sidebar() {
                 )}
             </nav>
 
-            <div className="px-4 py-2 flex justify-end">
+            <div className="px-4 py-2 flex items-center justify-between">
+                <Tooltip title="Tester & System Details">
+                    <IconButton
+                        onClick={() => setInfoOpen(true)}
+                        aria-label="Tester and System Details"
+                        size="small"
+                        sx={{ color: 'text.secondary' }}
+                    >
+                        <InfoOutlinedIcon fontSize="small" />
+                    </IconButton>
+                </Tooltip>
                 <Tooltip title={`Switch to ${mode === 'light' ? 'dark' : 'light'} mode`}>
                     <IconButton
                         onClick={toggleColorMode}
@@ -323,6 +379,119 @@ export default function Sidebar() {
                     </IconButton>
                 </Tooltip>
             </div>
+
+            <Dialog open={infoOpen} onClose={() => setInfoOpen(false)} maxWidth="sm" fullWidth>
+                <DialogTitle sx={{ fontWeight: 700, fontSize: '1.05rem' }}>
+                    Tester &amp; System Details
+                </DialogTitle>
+                <DialogContent dividers>
+                    {systemInfo ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', fontSize: '0.82rem' }}>
+                            {[
+                                {
+                                    title: 'Tester / Station',
+                                    rows: [
+                                        ['Name', systemInfo.tester_name],
+                                        ['Part Number', systemInfo.tester_part_number],
+                                        ['Revision', systemInfo.tester_revision],
+                                        ['Station ID', systemInfo.station_id],
+                                        ['Station S/N', systemInfo.station_serial_number],
+                                        ['Hostname', systemInfo.hostname],
+                                        ['Mode', systemInfo.demo_mode ? 'DEMO (Simulated)' : 'Production'],
+                                        ['Started At', systemInfo.started_at],
+                                    ],
+                                },
+                                {
+                                    title: 'Software & Environment',
+                                    rows: [
+                                        ['Software Name', systemInfo.sw_name],
+                                        ['Software P/N', systemInfo.sw_part_number],
+                                        ['Software Revision', systemInfo.sw_revision],
+                                        ['Framework Version', systemInfo.framework_version],
+                                        ['Form Version', systemInfo.report_form_version],
+                                        ['Python', systemInfo.python_version],
+                                        ['OS', systemInfo.os],
+                                    ],
+                                },
+                                {
+                                    title: 'Configuration & Integrity',
+                                    rows: [
+                                        ['Config Name', systemInfo.config_name],
+                                        ['Config P/N', systemInfo.config_part_number],
+                                        ['Config Revision', systemInfo.config_revision],
+                                        ['DUTs Config Hash', systemInfo.config_hash],
+                                        ['DUTs Modified', systemInfo.duts_updated_at],
+                                        ['Station Config Hash', systemInfo.station_config_hash],
+                                        ['Station Modified', systemInfo.station_config_updated_at],
+                                        ['Lock Status', stationLock?.status || '—'],
+                                        ['Locked By', stationLock?.locked_by],
+                                        ['Locked At', stationLock?.locked_at],
+                                        ['Lock Manifest Hash', stationLock?.manifest_hash],
+                                    ],
+                                },
+                                {
+                                    title: 'Classifications',
+                                    rows: [
+                                        ['Security Classification', systemInfo.security_classification],
+                                        ['Corporate Classification', systemInfo.corporate_classification],
+                                    ],
+                                },
+                                ...(systemInfo.drivers && Object.keys(systemInfo.drivers).length > 0 ? [{
+                                    title: 'Drivers & Packages',
+                                    rows: Object.entries(systemInfo.drivers),
+                                }] : []),
+                            ].map((section) => {
+                                const visibleRows = section.rows.filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== '');
+                                if (!visibleRows.length) return null;
+                                return (
+                                    <div key={section.title}>
+                                        <div style={{
+                                            fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase',
+                                            letterSpacing: '0.07em', color: theme.palette.primary.main,
+                                            marginBottom: '0.35rem',
+                                        }}>
+                                            {section.title}
+                                        </div>
+                                        <div style={{
+                                            border: `1px solid ${theme.palette.divider}`,
+                                            borderRadius: '8px',
+                                            overflow: 'hidden',
+                                        }}>
+                                            {visibleRows.map(([label, value], idx) => (
+                                                <div
+                                                    key={label}
+                                                    style={{
+                                                        display: 'flex',
+                                                        justifyContent: 'space-between',
+                                                        gap: '1rem',
+                                                        padding: '0.4rem 0.7rem',
+                                                        borderTop: idx > 0 ? `1px solid ${theme.palette.divider}` : 'none',
+                                                    }}
+                                                >
+                                                    <span style={{ color: theme.palette.text.secondary, flexShrink: 0 }}>{label}</span>
+                                                    <span style={{
+                                                        color: theme.palette.text.primary,
+                                                        fontFamily: /hash|p\/n|s\/n|version|revision/i.test(label) ? 'monospace' : 'inherit',
+                                                        textAlign: 'right',
+                                                        wordBreak: 'break-all',
+                                                    }}>
+                                                        {String(value)}
+                                                    </span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    ) : (
+                        <DialogContentText>System details are loading…</DialogContentText>
+                    )}
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={() => setInfoOpen(false)}>Close</Button>
+                </DialogActions>
+            </Dialog>
 
             {/* Operator info */}
             {operator && (
