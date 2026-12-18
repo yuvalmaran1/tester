@@ -17,6 +17,18 @@ from .TestCase import TestCase
 # Marks a suite that is stored in its own file (a ``{"path": ...}`` entry in duts.json)
 FILE_KEY = '_file'
 
+SCHEMA_DIR = pathlib.Path(__file__).parent / 'schemas'
+
+
+def get_duts_schema() -> dict:
+    """Return the JSON Schema dictionary for duts.json."""
+    return std_json.loads((SCHEMA_DIR / 'duts.schema.json').read_text(encoding='utf-8'))
+
+
+def get_suite_schema() -> dict:
+    """Return the JSON Schema dictionary for external test suite JSON files."""
+    return std_json.loads((SCHEMA_DIR / 'suite.schema.json').read_text(encoding='utf-8'))
+
 # Framework base classes and the result type their test cases produce
 RESULT_TYPE_BASES = {
     'NumericTestCase': 'numeric',

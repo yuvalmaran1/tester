@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yuvalmaran1/tester/schemas/suite.schema.json",
+  "title": "Tester Test Suite",
+  "description": "Schema for a standalone external test suite JSON file referenced from duts.json via {\"path\": \"...\"}.",
+  "type": "object",
+  "required": ["name", "module", "testcases"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema reference for editor validation."
+    },
+    "_comment": {
+      "type": "string",
+      "description": "Human-readable notes displayed in the admin DUT Editor; ignored at runtime."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Unique display name of the test suite."
+    },
+    "part_number": {
+      "type": "string",
+      "description": "Optional controlled part number for this test suite."
+    },
+    "revision": {
+      "type": "string",
+      "description": "Optional revision of this test suite."
+    },
+    "module": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Default Python module containing setup, cleanup, and test case classes (e.g. 'tests.power_tests')."
+    },
+    "setup": {
+      "type": "string",
+      "description": "Optional PassFailTestCase class name in 'module' executed before the suite's test cases."
+    },
+    "cleanup": {
+      "type": "string",
+      "description": "Optional PassFailTestCase class name in 'module' executed after the suite's test cases."
+    },
+    "retry": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0,
+      "description": "Number of extra attempts of the entire suite after a FAIL or ERROR."
+    },
+    "retry_delay": {
+      "type": "number",
+      "minimum": 0,
+      "default": 0,
+      "description": "Delay in seconds between suite retry attempts."
+    },
+    "attr": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Suite-level attributes inherited by all test cases in this suite."
+    },
+    "testcases": {
+      "type": "array",
+      "description": "Ordered list of test cases in this suite.",
+      "items": {
+        "$ref": "#/$defs/testCase"
+      }
+    }
+  },
+  "$defs": {
+    "tolerance": {
+      "type": "object",
+      "description": "Pass/fail limits evaluated according to the test case's result type.",
+      "additionalProperties": true,
+      "properties": {
+        "min": {
+          "type": "number",
+          "description": "Minimum acceptable numeric value (inclusive)."
+        },
+        "max": {
+          "type": "number",
+          "description": "Maximum acceptable numeric value (inclusive)."
+        },
+        "expected": {
+          "description": "Expected exact value (for StringTestCase or BoolTestCase)."
+        }
+      }
+    },
+    "testCase": {
+      "type": "object",
+      "required": ["name", "test"],
+      "additionalProperties": false,
+      "properties": {
+        "_comment": {
+          "type": "string",
+          "description": "Human-readable notes displayed in the admin DUT Editor; ignored at runtime."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Display name of the test case."
+        },
+        "test": {
+          "type": "string",
+          "minLength": 1,
+          "description": "TestCase subclass name to instantiate."
+        },
+        "module": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional Python module overriding the suite's default module."
+        },
+        "unit": {
+          "type": "string",
+          "description": "Engineering unit displayed alongside measured values (e.g. 'V', 'mA', 'degC')."
+        },
+        "x_unit": {
+          "type": "string",
+          "description": "X-axis unit for Numeric2dTestCase sweep plots."
+        },
+        "tolerance": {
+          "$ref": "#/$defs/tolerance"
+        },
+        "infoonly": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, result is always recorded as INFOONLY and never fails the run."
+        },
+        "abortonfailure": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, a FAIL or ERROR stops the remainder of the run (cleanups still execute)."
+        },
+        "skip": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, the test case is skipped by default."
+        },
+        "retry": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Number of extra attempts of this test case after a FAIL or ERROR."
+        },
+        "retry_delay": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0,
+          "description": "Delay in seconds between retry attempts."
+        },
+        "attr": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Test-case-specific attributes passed via config.attr."
+        }
+      }
+    }
+  }
+}
