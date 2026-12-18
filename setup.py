@@ -10,6 +10,7 @@ LONG_DESCRIPTION = 'Test Framework for HiL Testing'
 frontend_dir = Path(__file__).parent / 'tester' / 'frontend'
 files = [str(p.relative_to(Path(__file__).parent / 'tester')) for p in frontend_dir.rglob('*')]
 files.append('Assets/*.*')
+files.append('schemas/*.json')
 
 # Setting up
 setup(

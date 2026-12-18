@@ -1,0 +1,322 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yuvalmaran1/tester/schemas/duts.schema.json",
+  "title": "Tester DUT Configuration (duts.json)",
+  "description": "Schema for duts.json defining configuration identity, Devices Under Test (DUTs), test suites, and test programs.",
+  "type": "object",
+  "required": ["duts"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema reference for editor validation."
+    },
+    "_comment": {
+      "type": "string",
+      "description": "Human-readable notes for the configuration file; ignored at runtime."
+    },
+    "configuration": {
+      "type": "object",
+      "description": "Controlled identity of this tester configuration (overrides TesterConfig config_* defaults when present).",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Human-readable name of this test configuration."
+        },
+        "part_number": {
+          "type": "string",
+          "description": "Controlled configuration part number (e.g. 'CFG-090-005')."
+        },
+        "revision": {
+          "type": "string",
+          "description": "Configuration revision (e.g. '1.0')."
+        }
+      }
+    },
+    "duts": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Devices Under Test supported by this tester.",
+      "items": {
+        "$ref": "#/$defs/dut"
+      }
+    }
+  },
+  "$defs": {
+    "suitePathRef": {
+      "type": "object",
+      "required": ["path"],
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Path to an external test suite JSON file conforming to suite.schema.json."
+        },
+        "_comment": {
+          "type": "string",
+          "description": "Optional note for this suite reference."
+        }
+      }
+    },
+    "snGenerator": {
+      "type": "object",
+      "required": ["module", "test"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "default": "SN Generator",
+          "description": "Display name for the serial number generator step."
+        },
+        "module": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Python module containing the StringTestCase subclass."
+        },
+        "test": {
+          "type": "string",
+          "minLength": 1,
+          "description": "StringTestCase subclass name that returns the unit serial number."
+        },
+        "attr": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Optional attributes passed to the serial number generator."
+        }
+      }
+    },
+    "programSuiteEntry": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "description": "Name of a test suite defined on the DUT."
+        },
+        {
+          "type": "object",
+          "required": ["testsuite"],
+          "additionalProperties": false,
+          "properties": {
+            "testsuite": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Name of the test suite in the DUT's testsuites list."
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Optional custom display name for this suite instance within the program."
+            },
+            "reps": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "description": "Number of times to repeat this suite (appends Rep#1, Rep#2, ...)."
+            },
+            "retry": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Overrides the suite's retry count for this program."
+            },
+            "retry_delay": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Overrides the suite's retry delay (seconds) for this program."
+            },
+            "attr": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "Per-suite attribute overrides (highest precedence)."
+            },
+            "_comment": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "program": {
+      "type": "object",
+      "required": ["name", "testsuites"],
+      "additionalProperties": false,
+      "properties": {
+        "_comment": {
+          "type": "string",
+          "description": "Human-readable notes displayed in the admin DUT Editor; ignored at runtime."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique display name of the test program."
+        },
+        "part_number": {
+          "type": "string",
+          "description": "Optional controlled part number for this test program."
+        },
+        "revision": {
+          "type": "string",
+          "description": "Optional revision of this test program."
+        },
+        "description": {
+          "type": "string",
+          "description": "Summary of the program's purpose and scope."
+        },
+        "admin_only": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, only operators with the 'admin' role may select or run this program."
+        },
+        "default_serial_number": {
+          "type": "string",
+          "description": "Pre-filled serial number when this program is selected."
+        },
+        "sn_generator": {
+          "$ref": "#/$defs/snGenerator"
+        },
+        "retry": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Number of extra attempts of the entire program after a FAIL or ERROR."
+        },
+        "retry_delay": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0,
+          "description": "Delay in seconds between program retry attempts."
+        },
+        "attr": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Program-level default attributes merged over suite and test defaults."
+        },
+        "attr_schema": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "JSON Schema rendered as an editable runtime attributes form in the dashboard."
+        },
+        "testsuites": {
+          "type": "array",
+          "description": "Ordered list of test suites executed by this program.",
+          "items": {
+            "$ref": "#/$defs/programSuiteEntry"
+          }
+        }
+      }
+    },
+    "dut": {
+      "type": "object",
+      "required": ["name", "testsuites", "programs"],
+      "additionalProperties": false,
+      "properties": {
+        "_comment": {
+          "type": "string",
+          "description": "Human-readable notes displayed in the admin DUT Editor; ignored at runtime."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique display name of the Device Under Test."
+        },
+        "description": {
+          "type": "string",
+          "description": "Short description of the DUT."
+        },
+        "part_number": {
+          "type": "string",
+          "description": "Controlled part number of the DUT (e.g. 'ADR-090-005'). Preferred over legacy 'product_id'."
+        },
+        "product_id": {
+          "type": "string",
+          "deprecated": true,
+          "description": "Legacy alias for 'part_number'. Use 'part_number' for new configurations."
+        },
+        "revision": {
+          "type": "string",
+          "description": "Hardware/drawing revision of the DUT (e.g. '1.0')."
+        },
+        "image": {
+          "type": "string",
+          "description": "Path to DUT image shown in UI and reports (relative to duts.json)."
+        },
+        "module": {
+          "type": "string",
+          "description": "Python module containing DUT-level setup and cleanup classes."
+        },
+        "setup": {
+          "type": "string",
+          "description": "Optional PassFailTestCase class name in 'module' executed once before all suites."
+        },
+        "cleanup": {
+          "type": "string",
+          "description": "Optional PassFailTestCase class name in 'module' executed once after all suites."
+        },
+        "attr": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "DUT-level attributes inherited by all suites and test cases."
+        },
+        "configurations": {
+          "type": "array",
+          "description": "Optional controlled configurations/variants for this DUT. Shown in UI only when defined.",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Display name of the configuration/variant."
+              },
+              "part_number": {
+                "type": "string",
+                "description": "Controlled configuration part number (e.g. 'CFG-090-005')."
+              },
+              "revision": {
+                "type": "string",
+                "description": "Configuration revision (e.g. '1.0')."
+              },
+              "description": {
+                "type": "string",
+                "description": "Optional description of this configuration."
+              },
+              "attr": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "Configuration-specific attributes merged into run_attr and passed to tests."
+              },
+              "_comment": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "testsuites": {
+          "type": "array",
+          "description": "Pool of test suites available for this DUT (inline objects or {\"path\": \"...\"} references).",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/suitePathRef"
+              },
+              {
+                "$ref": "./suite.schema.json"
+              }
+            ]
+          }
+        },
+        "programs": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Named test programs available for this DUT.",
+          "items": {
+            "$ref": "#/$defs/program"
+          }
+        }
+      }
+    }
+  }
+}
