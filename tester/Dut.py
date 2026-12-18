@@ -11,7 +11,10 @@ class Dut:
         self.name: str = "unnamed"
         self.description: str = ""
         self.image: str = ""
+        self.part_number: str = ""
         self.product_id: str = ""
+        self.revision: str = ""
+        self.configurations: list[dict] = []
         self.programs: List[TestProgram] = []
         self.test_suites: List[TestSuite] = []
         self.assets = {}
@@ -25,7 +28,11 @@ class Dut:
         dut.name = d.get("name", dut.name)
         dut.description = d.get("description", dut.description)
         dut.image = d.get("image", "")
-        dut.product_id = d.get("product_id", "")
+        pn = d.get("part_number") or d.get("product_id", "")
+        dut.part_number = pn
+        dut.product_id = pn
+        dut.revision = d.get("revision", "")
+        dut.configurations = list(d.get("configurations") or [])
         dut.attr = d.get("attr", {})
         dut.assets = assets
 

@@ -1,3 +1,4 @@
+import mimetypes
 import os
 from importlib.metadata import version
 import plotly.graph_objects as go
@@ -25,6 +26,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.graphics.shapes import Drawing, Circle, Line, Polygon, PolyLine, Rect, String
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen import canvas as pdfcanvas
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image
 
 
@@ -114,9 +116,80 @@ class TestReport:
     PDF_FONT = "VeraSans"
     PDF_FONT_BOLD = "VeraSans-Bold"
 
-    def __init__(self, run: TestRun, path: str = None) -> None:
+    CLASSIFICATION_COLORS = {
+        'Public':       ('#059669', '#ecfdf5'),
+        'Unclassified': ('#059669', '#ecfdf5'),
+        'Internal':     ('#2563eb', '#eff6ff'),
+        'Confidential': ('#d97706', '#fffbeb'),
+        'Restricted':   ('#d97706', '#fffbeb'),
+        'Secret':       ('#dc2626', '#fef2f2'),
+        'Top-Secret':   ('#991b1b', '#fee2e2'),
+    }
+
+    def __init__(self, run: TestRun, path: str = None, config=None) -> None:
         self.run = run
         self.path = path
+        self.config = config
+
+    def _report_info(self) -> dict:
+        meta = getattr(self.run, 'metadata', None) or {}
+        stored = meta.get('_report_info') if isinstance(meta, dict) else {}
+        if not isinstance(stored, dict):
+            stored = {}
+        cfg = self.config
+        def pick(key, cfg_attr=None):
+            val = stored.get(key)
+            if val:
+                return str(val)
+            if cfg is not None:
+                cval = getattr(cfg, cfg_attr or key, None)
+                if cval:
+                    return str(cval)
+            return ''
+
+        return {
+            'company_name': pick('company_name'),
+            'company_logo': str(getattr(cfg, 'company_logo', '') or '') if cfg is not None else '',
+            'dut_revision': pick('dut_revision'),
+            'tester_part_number': pick('tester_part_number'),
+            'tester_revision': pick('tester_revision'),
+            'station_serial_number': pick('station_serial_number'),
+            'tester_sw_name': pick('tester_sw_name'),
+            'tester_sw_part_number': pick('tester_sw_part_number'),
+            'tester_sw_revision': pick('tester_sw_revision'),
+            'config_name': pick('config_name'),
+            'config_part_number': pick('config_part_number'),
+            'config_revision': pick('config_revision'),
+            'report_form_version': pick('report_form_version'),
+            'corporate_classification': pick('corporate_classification'),
+            'security_classification': pick('security_classification'),
+            'report_footer': pick('report_footer'),
+            'demo_mode': bool(
+                stored.get('demo_mode')
+                or getattr(self.run, 'lock_status', '') == 'demo'
+                or (cfg is not None and getattr(cfg, 'demo_mode', False))
+            ),
+        }
+
+    def _public_metadata(self) -> dict:
+        meta = getattr(self.run, 'metadata', None)
+        if not isinstance(meta, dict):
+            return {}
+        return {k: v for k, v in meta.items() if k != '_report_info'}
+
+    def _classification_colors(self, label: str):
+        return self.CLASSIFICATION_COLORS.get(label, ('#475569', '#f1f5f9'))
+
+    def _company_logo_html(self, logo_path: str, company_name: str) -> str:
+        if logo_path and os.path.isfile(logo_path):
+            mime, _ = mimetypes.guess_type(logo_path)
+            if not mime:
+                mime = 'image/svg+xml' if logo_path.lower().endswith('.svg') else 'image/png'
+            b64 = self._encode_image(logo_path)
+            if b64:
+                alt = html_escape(company_name or 'Company Logo')
+                return f'<img src="data:{mime};base64,{b64}" class="company-logo" alt="{alt}">'
+        return TestReport.LOGO_SVG
 
     def generate(self) -> str:
         html_content = self._generate_html_string(None)
@@ -128,16 +201,21 @@ class TestReport:
     def generate_pdf(self) -> bytes:
         """Generate a light, print-oriented counterpart to the HTML report."""
         self._register_pdf_fonts()
+        info = self._report_info()
+        report_footer = info['report_footer']
+        sec_cls = info['security_classification']
+        corp_cls = info['corporate_classification']
+        has_classification = bool(sec_cls or corp_cls)
         output = io.BytesIO()
         document = SimpleDocTemplate(
             output,
             pagesize=landscape(A4),
             rightMargin=12 * mm,
             leftMargin=12 * mm,
-            topMargin=11 * mm,
-            bottomMargin=14 * mm,
+            topMargin=(27 * mm if has_classification else 24 * mm),
+            bottomMargin=(24 * mm if report_footer else 14 * mm),
             title=f"Test Report - {self.run.tester}",
-            author="Tester",
+            author=info['company_name'] or "Tester",
         )
         styles = getSampleStyleSheet()
         title_style = ParagraphStyle(
@@ -267,17 +345,25 @@ class TestReport:
 
         duration = self._format_duration(self.run.start_date, self.run.end_date)
         generated = self.run.end_date.strftime("%d %b %Y, %H:%M") if self.run.end_date else ""
-        run_id = escape(str(self.run.run_id or "-"))
-        header = Table([[
-            [paragraph(self.run.tester, title_style), paragraph("Test Execution Report", subtitle_style)],
-            Paragraph(f"<b>RUN ID</b>  {run_id}<br/><b>GENERATED</b>  {escape(generated)}", header_meta_style),
-        ]], colWidths=[178 * mm, 67 * mm], style=TableStyle([
-            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-            ("LEFTPADDING", (0, 0), (-1, -1), 0),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 4 * mm),
-            ("LINEBELOW", (0, 0), (-1, -1), 1.5, colors.HexColor("#4f46e5")),
-        ]))
+        run_id_str = str(self.run.run_id or "-")
+        station_id_str = getattr(self.run, "station_id", "") or getattr(self.run, "hostname", "") or "-"
+        company_name = info['company_name']
+        company_logo_path = info['company_logo']
+        logo_reader = None
+        logo_draw_w = logo_draw_h = 0.0
+        if company_logo_path and os.path.isfile(company_logo_path) and not company_logo_path.lower().endswith('.svg'):
+            try:
+                logo_reader = ImageReader(company_logo_path)
+                lw, lh = logo_reader.getSize()
+                if lw and lh:
+                    scale = min((38 * mm) / lw, (9.5 * mm) / lh)
+                    logo_draw_w, logo_draw_h = lw * scale, lh * scale
+            except Exception:
+                logo_reader = None
+        subtitle_parts = ["Test Execution Report"]
+        if info['report_form_version']:
+            subtitle_parts.append(f"Form Version {info['report_form_version']}")
+        header_subtitle = "  |  ".join(subtitle_parts)
 
         stats_count = Counter(result.result.name for result in self.run.test_results)
         stat_items = [
@@ -319,20 +405,33 @@ class TestReport:
         started = self.run.start_date.strftime("%H:%M:%S  %d/%m/%Y") if self.run.start_date else "-"
         dut_image_path = self.run.dut_image if os.path.isfile(self.run.dut_image) else self.DUT_IMAGE_PATH
         dut_image = self._pdf_image(dut_image_path, max_width=36 * mm, max_height=34 * mm)
-        dut_panel = info_panel("Device Under Test", [
+        dut_rows = [
             ("Name", self.run.dut),
             ("Description", self.run.dut_desc),
-            ("Product ID", self.run.dut_product_id),
-            ("Serial Number", serial_number),
-        ], side_content=dut_image)
-        program_panel = info_panel("Test Program", [
+            ("Part Number", self.run.dut_product_id),
+        ]
+        if info['dut_revision']:
+            dut_rows.append(("Revision", info['dut_revision']))
+        dut_rows.append(("Serial Number", serial_number))
+        dut_panel = info_panel("Device Under Test", dut_rows, side_content=dut_image)
+
+        program_rows = [
             ("Program", self.run.program),
             ("Description", self.run.program_desc),
             ("Start Time", started),
             ("Operator", operator),
+        ]
+        if info['config_name']:
+            program_rows.append(("Config Name", info['config_name']))
+        if info['config_part_number']:
+            program_rows.append(("Config P/N", info['config_part_number']))
+        if info['config_revision']:
+            program_rows.append(("Config Revision", info['config_revision']))
+        program_rows.extend([
             ("Config Hash", config_hash),
             ("Station Hash", station_hash),
         ])
+        program_panel = info_panel("Test Program", program_rows)
         details = Table([[dut_panel, "", program_panel]], colWidths=[121 * mm, 4 * mm, 121 * mm],
                         style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
 
@@ -348,11 +447,41 @@ class TestReport:
         station_row = Table([[station_panel, "", stopped_panel]], colWidths=[121 * mm, 4 * mm, 121 * mm],
                             style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
 
-        story = [header, Spacer(1, 4 * mm)]
+        story = []
 
         lock_status = getattr(self.run, "lock_status", "") or ""
         lock_details = getattr(self.run, "lock_details", None) or {}
-        if lock_status == "drifted":
+        is_demo = bool(info.get('demo_mode'))
+        if is_demo:
+            banner_title = ParagraphStyle(
+                "DemoBannerTitle", parent=body_style, fontName=self.PDF_FONT_BOLD,
+                fontSize=10.5, leading=13, textColor=colors.HexColor("#991b1b"),
+            )
+            banner_body = ParagraphStyle(
+                "DemoBannerBody", parent=body_style, fontSize=8.75, leading=11.5,
+                textColor=colors.HexColor("#7f1d1d"),
+            )
+            banner = Table(
+                [[[
+                    Paragraph("DEMO MODE — SIMULATED HARDWARE — NOT FOR DUT ACCEPTANCE", banner_title),
+                    Paragraph(
+                        "This run was executed in Demo Mode without real test hardware or a physical DUT. "
+                        "Results are simulated and MUST NOT be used for formal DUT acceptance.",
+                        banner_body,
+                    ),
+                ]]],
+                colWidths=[246 * mm],
+                style=TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#fef2f2")),
+                    ("BOX", (0, 0), (-1, -1), 1.4, colors.HexColor("#dc2626")),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 4 * mm),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 4 * mm),
+                    ("TOPPADDING", (0, 0), (-1, -1), 3 * mm),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3 * mm),
+                ]),
+            )
+            story.extend([banner, Spacer(1, 4 * mm)])
+        elif lock_status == "drifted":
             devs = lock_details.get("deviations") or []
             dev_text = "; ".join(str(d) for d in devs) if devs else "Configuration or files changed since lock"
             banner_title = ParagraphStyle(
@@ -449,7 +578,7 @@ class TestReport:
             attr_table.setStyle(self._pdf_table_style())
             story.append(attr_table)
 
-        metadata = getattr(self.run, "metadata", None)
+        metadata = self._public_metadata()
         if metadata:
             story.append(Paragraph("Run Metadata", heading_style))
             meta_rows = [[paragraph("Key", table_header_style), paragraph("Value", table_header_style)]]
@@ -506,18 +635,123 @@ class TestReport:
         result_table.setStyle(result_style)
         story.append(result_table)
 
-        def add_page_footer(canvas, doc):
+        footer_style = ParagraphStyle(
+            "ReportFooter",
+            parent=body_style,
+            fontSize=6.8,
+            leading=8.4,
+            textColor=colors.HexColor("#64748b"),
+            alignment=TA_LEFT,
+        )
+
+        def add_page_chrome(canvas, doc):
             canvas.saveState()
+            page_w, page_h = landscape(A4)
+            content_w = page_w - doc.leftMargin - doc.rightMargin
+
+            # Top classification header on every page (plain text, commercial + secrecy)
+            header_top = page_h - 6.0 * mm
+            if has_classification:
+                cls_parts = [
+                    f"{prefix}: {val}"
+                    for prefix, val in (
+                        ("Security Classification", sec_cls),
+                        ("Corporate Classification", corp_cls),
+                    )
+                    if val
+                ]
+                canvas.setFillColor(colors.HexColor("#475569"))
+                canvas.setFont(self.PDF_FONT, 8.0)
+                canvas.drawCentredString(page_w / 2.0, page_h - 7.5 * mm, "   |   ".join(cls_parts))
+                header_top = page_h - 10.5 * mm
+
+            # Running header on every page: company logo, tester title, and traceability metadata
+            header_h = 11.5 * mm
+            header_line_y = header_top - header_h
+            text_x = doc.leftMargin
+            if logo_reader is not None:
+                logo_y = header_line_y + (header_h - logo_draw_h) / 2.0 + 0.6 * mm
+                canvas.drawImage(
+                    logo_reader,
+                    doc.leftMargin,
+                    logo_y,
+                    width=logo_draw_w,
+                    height=logo_draw_h,
+                    mask="auto",
+                )
+                text_x = doc.leftMargin + logo_draw_w + 4 * mm
+
+            canvas.setFillColor(colors.HexColor("#111827"))
+            canvas.setFont(self.PDF_FONT_BOLD, 12.5)
+            canvas.drawString(text_x, header_top - 4.8 * mm, self._pdf_safe_text(self.run.tester))
+            canvas.setFillColor(colors.HexColor("#64748b"))
+            canvas.setFont(self.PDF_FONT, 8.0)
+            sub_line = f"{company_name}  |  {header_subtitle}" if company_name else header_subtitle
+            canvas.drawString(text_x, header_top - 9.0 * mm, self._pdf_safe_text(sub_line))
+
+            right_x = page_w - doc.rightMargin
+            dut_pn_sn = " / ".join(p for p in (self.run.dut_product_id, serial_number) if p and p != "-") or "-"
+            canvas.setFillColor(colors.HexColor("#334155"))
+            canvas.setFont(self.PDF_FONT_BOLD, 7.8)
+            canvas.drawRightString(
+                right_x,
+                header_top - 4.2 * mm,
+                self._pdf_safe_text(f"RUN ID: {run_id_str}   |   STATION: {station_id_str}"),
+            )
+            canvas.setFillColor(colors.HexColor("#64748b"))
+            canvas.setFont(self.PDF_FONT, 7.8)
+            canvas.drawRightString(
+                right_x,
+                header_top - 8.6 * mm,
+                self._pdf_safe_text(f"DUT P/N & S/N: {dut_pn_sn}   |   {generated}"),
+            )
+
+            canvas.setStrokeColor(colors.HexColor("#4f46e5"))
+            canvas.setLineWidth(1.3)
+            canvas.line(doc.leftMargin, header_line_y, right_x, header_line_y)
+
+            line_y = 20 * mm if report_footer else 9 * mm
             canvas.setStrokeColor(colors.HexColor("#dbe3ef"))
             canvas.setLineWidth(0.5)
-            canvas.line(doc.leftMargin, 9 * mm, landscape(A4)[0] - doc.rightMargin, 9 * mm)
+            canvas.line(doc.leftMargin, line_y, page_w - doc.rightMargin, line_y)
             canvas.setFillColor(colors.HexColor("#64748b"))
-            canvas.setFont(self.PDF_FONT, 8.25)
-            canvas.drawString(doc.leftMargin, 5.5 * mm, f"{self.run.tester}  |  {self.run.dut}  |  {serial_number}")
-            canvas.drawRightString(landscape(A4)[0] - doc.rightMargin, 5.5 * mm, f"Page {doc.page}")
+            canvas.setFont(self.PDF_FONT, 8.0)
+            left_parts = [p for p in (company_name, self.run.tester, self.run.dut, serial_number) if p]
+            meta_y = (16.5 * mm) if report_footer else (5.5 * mm)
+            canvas.drawString(doc.leftMargin, meta_y, "  |  ".join(left_parts))
+            canvas.drawRightString(page_w - doc.rightMargin, meta_y, f"Page {doc.page}")
+            if report_footer:
+                fp = Paragraph(escape(self._pdf_safe_text(report_footer)), footer_style)
+                _, fh = fp.wrap(content_w, 13 * mm)
+                fp.drawOn(canvas, doc.leftMargin, max(3 * mm, 15 * mm - fh))
+
             canvas.restoreState()
 
-        document.build(story, onFirstPage=add_page_footer, onLaterPages=add_page_footer)
+        font_bold = self.PDF_FONT_BOLD
+
+        class _DemoOverlayCanvas(pdfcanvas.Canvas):
+            def showPage(self):
+                if is_demo:
+                    page_w, page_h = landscape(A4)
+                    self.saveState()
+                    self.translate(page_w / 2.0, page_h / 2.0)
+                    self.rotate(30)
+                    if hasattr(self, "setFillAlpha"):
+                        self.setFillAlpha(0.18)
+                    self.setFillColor(colors.HexColor("#dc2626"))
+                    self.setFont(font_bold, 88)
+                    self.drawCentredString(0, 8 * mm, "DEMO")
+                    self.setFont(font_bold, 22)
+                    self.drawCentredString(0, -10 * mm, "SIMULATED RUN — NOT FOR ACCEPTANCE")
+                    self.restoreState()
+                super().showPage()
+
+        document.build(
+            story,
+            onFirstPage=add_page_chrome,
+            onLaterPages=add_page_chrome,
+            canvasmaker=_DemoOverlayCanvas,
+        )
         return output.getvalue()
 
     @staticmethod
@@ -883,6 +1117,18 @@ class TestReport:
     # ------------------------------------------------------- program sections
 
     def _generate_lock_banner_html(self):
+        info = self._report_info()
+        if info.get('demo_mode'):
+            return (
+                '<div style="background:#fef2f2;border:2px solid #dc2626;color:#991b1b;'
+                'border-radius:10px;padding:1rem 1.25rem;margin-bottom:1.25rem">'
+                '<div style="font-weight:800;font-size:1rem;letter-spacing:.02em">'
+                '&#9888; DEMO MODE — SIMULATED HARDWARE — NOT FOR DUT ACCEPTANCE</div>'
+                '<div style="font-size:.85rem;margin-top:.25rem;color:#7f1d1d">'
+                'This run was executed in Demo Mode without real hardware or a physical DUT. '
+                'Results are simulated and must not be used for formal DUT acceptance.</div>'
+                '</div>\n'
+            )
         lock_status = getattr(self.run, 'lock_status', '') or ''
         details = getattr(self.run, 'lock_details', None) or {}
         if lock_status == 'drifted':
@@ -955,14 +1201,34 @@ class TestReport:
                 f'<span class="info-value">{text}</span></div>')
 
     def _station_rows(self, tester_ver, fw_ver):
-        return [
+        info = self._report_info()
+        rows = [
             ('Station ID', getattr(self.run, 'station_id', '') or '—'),
             ('Hostname', getattr(self.run, 'hostname', '') or '—'),
+        ]
+        if info['tester_part_number']:
+            rows.append(('Tester P/N', info['tester_part_number']))
+        if info['tester_revision']:
+            rows.append(('Tester Revision', info['tester_revision']))
+        if info['station_serial_number']:
+            rows.append(('Station S/N', info['station_serial_number']))
+        if info['tester_sw_name']:
+            rows.append(('Software Name', info['tester_sw_name']))
+        if info['tester_sw_part_number']:
+            rows.append(('Software P/N', info['tester_sw_part_number']))
+        if info['tester_sw_revision']:
+            rows.append(('Software Revision', info['tester_sw_revision']))
+        rows.extend([
             ('Tester Version', tester_ver),
             ('Framework Version', fw_ver),
+        ])
+        if info['report_form_version']:
+            rows.append(('Form Version', info['report_form_version']))
+        rows.extend([
             ('Python', getattr(self.run, 'python_version', '') or '—'),
             ('OS', getattr(self.run, 'os', '') or '—'),
-        ]
+        ])
+        return rows
 
     def _generate_station_html(self, tester_ver, fw_ver):
         items = ''.join(
@@ -979,7 +1245,7 @@ class TestReport:
         return json.dumps(value, default=str)
 
     def _generate_metadata_html(self):
-        metadata = getattr(self.run, 'metadata', None)
+        metadata = self._public_metadata()
         if not metadata:
             return ''
         rows = ''.join(
@@ -1170,6 +1436,25 @@ html[data-theme="dark"] .theme-toggle .icon-sun{display:block}
 html[data-theme="dark"] .theme-toggle .icon-moon{display:none}
 @media print{.theme-toggle{display:none}}
 
+/* ── Company logo, classifications, footer ── */
+.company-logo{height:44px;width:auto;max-width:160px;object-fit:contain;display:block;flex-shrink:0}
+html[data-theme="dark"] .company-logo{background:rgba(255,255,255,0.95);padding:6px 10px;border-radius:8px}
+.company-name{font-size:.75rem;font-weight:700;text-transform:uppercase;
+              letter-spacing:.08em;color:var(--primary-text);margin-bottom:.125rem}
+.classification-bar{padding:.35rem 1.5rem;text-align:center;font-size:.75rem;
+                    color:var(--muted);background:var(--surface);
+                    border-bottom:1px solid var(--border);letter-spacing:.02em}
+.report-footer{margin-top:1.5rem;padding:1rem 1.25rem;border-top:1px solid var(--border);
+               font-size:.75rem;line-height:1.5;color:var(--muted)}
+.demo-watermark{position:fixed;inset:0;pointer-events:none;z-index:9999;
+                display:flex;flex-direction:column;align-items:center;justify-content:center;
+                overflow:hidden;user-select:none}
+.demo-watermark-text{transform:rotate(-30deg);text-align:center;color:rgba(220,38,38,0.14);
+                     font-weight:800;letter-spacing:.12em;line-height:1.1}
+.demo-watermark-main{font-size:clamp(4rem,14vw,9rem)}
+.demo-watermark-sub{font-size:clamp(1rem,2.8vw,2rem);margin-top:.5rem}
+@media print{.demo-watermark{position:fixed}}
+
 /* ── Responsive ── */
 @media(max-width:900px){
   .two-col{grid-template-columns:1fr}
@@ -1243,8 +1528,62 @@ html[data-theme="dark"] .theme-toggle .icon-moon{display:none}
         attachments_html = self._generate_attachments_html()
         modified_ind     = self._get_program_modification_indicator()
 
-        # ---- Logo (inline SVG — no file dependency) ----
-        logo_html = TestReport.LOGO_SVG
+        # ---- Report info & branding ----
+        info = self._report_info()
+        company_name = info['company_name']
+        logo_html = self._company_logo_html(info['company_logo'], company_name)
+        company_name_html = (f'<div class="company-name">{html_escape(company_name)}</div>'
+                             if company_name else '')
+        subtitle_parts = ['Test Execution Report']
+        if info['report_form_version']:
+            subtitle_parts.append(f'Form Version {html_escape(info["report_form_version"])}')
+        subtitle_html = ' &middot; '.join(subtitle_parts)
+
+        classification_items = [
+            f'{cls_label}: {html_escape(cls_val)}'
+            for cls_label, cls_val in (
+                ('Security Classification', info['security_classification']),
+                ('Corporate Classification', info['corporate_classification']),
+            )
+            if cls_val
+        ]
+        classification_html = (
+            f'<div class="classification-bar">{" &nbsp;|&nbsp; ".join(classification_items)}</div>\n'
+            if classification_items else ''
+        )
+
+        dut_rev_html = (
+            f'<div class="info-item"><span class="info-label">Revision</span>'
+            f'<span class="info-value text-mono">{html_escape(info["dut_revision"])}</span></div>'
+            if info['dut_revision'] else ''
+        )
+        config_name_html = (
+            f'<div class="info-item"><span class="info-label">Config Name</span>'
+            f'<span class="info-value">{html_escape(info["config_name"])}</span></div>'
+            if info['config_name'] else ''
+        )
+        config_pn_html = (
+            f'<div class="info-item"><span class="info-label">Config P/N</span>'
+            f'<span class="info-value text-mono">{html_escape(info["config_part_number"])}</span></div>'
+            if info['config_part_number'] else ''
+        )
+        config_rev_html = (
+            f'<div class="info-item"><span class="info-label">Config Revision</span>'
+            f'<span class="info-value text-mono">{html_escape(info["config_revision"])}</span></div>'
+            if info['config_revision'] else ''
+        )
+        footer_html = (
+            f'<div class="report-footer">{html_escape(info["report_footer"])}</div>\n'
+            if info['report_footer'] else ''
+        )
+        demo_watermark_html = (
+            '<div class="demo-watermark" aria-hidden="true">'
+            '<div class="demo-watermark-text">'
+            '<div class="demo-watermark-main">DEMO</div>'
+            '<div class="demo-watermark-sub">SIMULATED RUN &mdash; NOT FOR ACCEPTANCE</div>'
+            '</div></div>\n'
+            if info.get('demo_mode') else ''
+        )
 
         dut_img_path = self.run.dut_image if os.path.isfile(self.run.dut_image) else TestReport.DUT_IMAGE_PATH
         dut_b64 = self._encode_image(dut_img_path)
@@ -1321,14 +1660,17 @@ html[data-theme="dark"] .theme-toggle .icon-moon{display:none}
             f'<style>{css}</style>\n'
             f'</head>\n'
             f'<body>\n'
+            f'{demo_watermark_html}'
+            f'{classification_html}'
 
             # ── Header ──
             f'<div class="header"><div class="header-inner">'
             f'<div class="header-brand">'
             f'{logo_html}'
             f'<div class="header-title">'
+            f'{company_name_html}'
             f'<h1>{tester_name}</h1>'
-            f'<p>Test Execution Report</p>'
+            f'<p>{subtitle_html}</p>'
             f'</div></div>'
             f'<div class="header-meta">'
             f'<div class="meta-item"><strong>Framework</strong>{fw_ver}</div>'
@@ -1357,8 +1699,9 @@ html[data-theme="dark"] .theme-toggle .icon-moon{display:none}
             f'<span class="info-value">{dut_name}</span></div>'
             f'<div class="info-item"><span class="info-label">Description</span>'
             f'<span class="info-value">{dut_desc}</span></div>'
-            f'<div class="info-item"><span class="info-label">Product ID</span>'
+            f'<div class="info-item"><span class="info-label">Part Number</span>'
             f'<span class="info-value">{dut_pid}</span></div>'
+            f'{dut_rev_html}'
             f'<div class="info-item"><span class="info-label">Serial Number</span>'
             f'<span class="info-value text-mono">{serial_number}</span></div>'
             f'</div>'
@@ -1378,6 +1721,9 @@ html[data-theme="dark"] .theme-toggle .icon-moon{display:none}
             f'<span class="info-value text-mono">{dur_str}</span></div>'
             f'<div class="info-item"><span class="info-label">Operator</span>'
             f'<span class="info-value">{operator_str}</span></div>'
+            f'{config_name_html}'
+            f'{config_pn_html}'
+            f'{config_rev_html}'
             f'<div class="info-item"><span class="info-label">Config Hash</span>'
             f'<span class="info-value text-mono" style="font-size:0.75rem">{config_hash_display}</span></div>'
             f'<div class="info-item"><span class="info-label">Station Hash</span>'
@@ -1408,6 +1754,8 @@ html[data-theme="dark"] .theme-toggle .icon-moon{display:none}
             f'<div class="card-title">Attachments</div>'
             f'{attachments_html}'
             f'</div>\n'
+
+            f'{footer_html}'
 
             f'</div>\n'  # end .container
             f'{self._theme_script_html()}\n'

@@ -11,7 +11,7 @@ class TestRun:
         self.tester_ver = tester.get('version', '')
         self.dut = dut.get('name', '')
         self.dut_desc = dut.get('description', '')
-        self.dut_product_id = dut.get('product_id','')
+        self.dut_product_id = dut.get('part_number') or dut.get('product_id', '')
         self.dut_image = dut.get('image','')
         self.program = program.get('name','')
         self.program_desc = program.get('description', '')

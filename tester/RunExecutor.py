@@ -348,7 +348,8 @@ class RunExecutorMixin:
         for key, value in self.environment_info().items():
             setattr(self.test_run, key, value)
         lock_state = self._evaluate_station_lock(record_drift=True)
-        self.test_run.lock_status = lock_state.get('status', 'unlocked')
+        is_demo = bool(getattr(self, 'demo_mode', False))
+        self.test_run.lock_status = 'demo' if is_demo else lock_state.get('status', 'unlocked')
         self.test_run.lock_details = {
             'locked_by': lock_state.get('locked_by', ''),
             'locked_at': lock_state.get('locked_at', ''),
@@ -357,6 +358,64 @@ class RunExecutorMixin:
             'manifest_hash': lock_state.get('manifest_hash', ''),
         }
         self.metadata.set_run(self.test_run)
+        cfg = getattr(self, 'config', None)
+        st_cfg = getattr(self, 'station_config', None)
+        duts_cfg = getattr(self, 'duts_configuration', None) or {}
+        active_cfg = getattr(self, 'active_configuration', None) or {}
+        dut_pn = getattr(self.active_dut, 'part_number', '') or getattr(self.active_dut, 'product_id', '')
+        dut_rev = getattr(self.active_dut, 'revision', '') or ''
+        cfg_name = (
+            (active_cfg.get('name') or '').strip()
+            or (duts_cfg.get('name') or '').strip()
+            or (getattr(cfg, 'config_name', None) or '')
+        )
+        cfg_pn = (
+            (active_cfg.get('part_number') or '').strip()
+            or (duts_cfg.get('part_number') or '').strip()
+            or (getattr(cfg, 'config_part_number', None) or '')
+        )
+        cfg_rev = (
+            (active_cfg.get('revision') or '').strip()
+            or (duts_cfg.get('revision') or '').strip()
+            or (getattr(cfg, 'config_revision', None) or '')
+        )
+        # Expose controlled DUT & configuration identity to every test case via run_data
+        self.run_data.update({
+            'dut_part_number': dut_pn,
+            'dut_revision': dut_rev,
+            'config_name': cfg_name,
+            'config_part_number': cfg_pn,
+            'config_revision': cfg_rev,
+            'demo_mode': is_demo,
+        })
+        report_info = {
+            'company_name': getattr(cfg, 'company_name', None) or '',
+            'dut_revision': dut_rev,
+            'tester_part_number': (
+                (getattr(st_cfg, 'station_part_number', '') or '').strip()
+                or (getattr(cfg, 'tester_part_number', None) or '')
+            ),
+            'tester_revision': (
+                (getattr(st_cfg, 'station_revision', '') or '').strip()
+                or (getattr(cfg, 'tester_revision', None) or '')
+            ),
+            'station_serial_number': (getattr(st_cfg, 'station_serial_number', '') or '').strip(),
+            'tester_sw_name': getattr(cfg, 'tester_sw_name', None) or '',
+            'tester_sw_part_number': getattr(cfg, 'tester_sw_part_number', None) or '',
+            'tester_sw_revision': getattr(cfg, 'tester_sw_revision', None) or '',
+            'config_name': cfg_name,
+            'config_part_number': cfg_pn,
+            'config_revision': cfg_rev,
+            'report_form_version': getattr(cfg, 'report_form_version', None) or '',
+            'corporate_classification': getattr(cfg, 'corporate_classification', None) or '',
+            'security_classification': getattr(cfg, 'security_classification', None) or '',
+            'report_footer': getattr(cfg, 'report_footer', None) or '',
+        }
+        report_info = {k: v for k, v in report_info.items() if v}
+        if is_demo:
+            report_info['demo_mode'] = True
+        if report_info:
+            self.test_run.metadata['_report_info'] = report_info
         self.test_run.start()
         run_id = self.db.append_run(self.test_run)
         self.test_run.run_id = run_id

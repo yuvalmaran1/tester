@@ -51,6 +51,19 @@ class StationConfig(BaseModel):
         '', title='Station ID',
         description='Unique name of this test station, recorded with every run. '
                     'Leave blank to use the computer name.')
+    station_part_number: str = Field(
+        '', title='Station Part Number',
+        description='Hardware part number of this test station (overrides project default when set).')
+    station_revision: str = Field(
+        '', title='Station Revision',
+        description='Hardware revision of this test station (overrides project default when set).')
+    station_serial_number: str = Field(
+        '', title='Station Serial Number',
+        description='Serial number of this physical test station, recorded with every run.')
+    demo_mode: bool = Field(
+        False, title='Demo mode',
+        description='Run with simulated hardware for development or demonstration. '
+                    'Demo runs are marked invalid and watermarked DEMO on every report page.')
     ui_theme: Literal['light', 'dark'] = Field(
         'light', title='UI theme', description='Initial light/dark mode of the web UI')
     upstream_pg_host: str = Field(

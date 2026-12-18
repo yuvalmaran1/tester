@@ -60,6 +60,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self.attachment = TestAttachment()
         self.metadata = RunMetadata()
         self.logger = TestLogger(name=self.name, dirname=config.log_dir)
+        self._started_at = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         self.logger.info(f'Starting Tester {self.name}')
 
         self.station_cls = config.station_config_class or StationConfig
@@ -73,11 +74,14 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self.assets = None
         self._load_station_config()
 
-        self.duts = self.populate_duts(json.load(open(config.duts_file,'r', encoding='utf-8-sig')))
+        duts_doc = json.load(open(config.duts_file, 'r', encoding='utf-8-sig'))
+        self.duts_configuration = duts_doc.get('configuration') or {}
+        self.duts = self.populate_duts(duts_doc)
         with open(config.duts_file, 'rb') as _f:
             self.config_hash = hashlib.sha256(_f.read()).hexdigest()
         self.duts_path = pathlib.Path(config.duts_file).parent.resolve()
         self.active_dut: Dut = None
+        self.active_configuration: dict | None = None
         self.dut_setup: TestCase = None
         self.dut_cleanup: TestCase = None
         self.active_program: TestProgram = None
@@ -111,6 +115,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self.interface.connect_handler = self._client_connected_handler
         self.interface.disconnect_handler = self._client_disconnected_handler
         self.interface.set_dut_handler = self._set_dut_handler
+        self.interface.set_configuration_handler = self._set_configuration_handler
         self.interface.set_program_handler = self._set_program_handler
         self.interface.start_run_handler = self._start_run_handler
         self.interface.stop_run_handler = self._stop_run_handler
@@ -216,9 +221,9 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
                 ts.cleanup.config.skip = user_skip_states[f"{ts.name}_cleanup"]
 
         if reset_attr:
-            # Program-level attributes should override existing ones (including DUT defaults)
-            # Keep the rest of the attribute hierarchy unchanged
-            self.run_attr = self.active_dut.attr | self.active_program.attr
+            # Attribute precedence: DUT defaults < active DUT configuration < Program defaults
+            config_attr = (self.active_configuration or {}).get('attr') or {}
+            self.run_attr = self.active_dut.attr | config_attr | self.active_program.attr
             self._set_program_serial_default()
             self._update_tester(emit=False)
         self._create_run()
@@ -226,10 +231,28 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self._update_program()
         self.logger.info(f"Selected program '{self.active_program.name}'")
 
+    def select_configuration(self, config_name: str):
+        if not self.active_dut:
+            raise ValueError("No DUT selected")
+        configs = getattr(self.active_dut, 'configurations', None) or []
+        if not configs:
+            self.active_configuration = None
+            return
+        match = next((c for c in configs if c.get('name') == config_name), None)
+        if match is None:
+            raise ValueError(f"Configuration '{config_name}' not found for DUT '{self.active_dut.name}'")
+        self.active_configuration = match
+        self._update_dut()
+        if self.active_program:
+            self.select_program(program_name=self.active_program.name)
+        self.logger.info(f"Selected configuration '{match['name']}'")
+
     def select_dut(self, dut_name: str):
         program_name = self.active_program.name if self.active_program else None
         dut = next(d for d in self.duts if d.name == dut_name)
         self.active_dut = dut
+        configs = getattr(dut, 'configurations', None) or []
+        self.active_configuration = configs[0] if configs else None
         self._reset_stats()
         self._update_dut()
         self.logger.info(f"Selected DUT '{self.active_dut.name}'")
@@ -246,6 +269,13 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
             return
         if data.get('dut', None):
             self.select_dut(data.get('dut'))
+
+    def _set_configuration_handler(self, data):
+        if not self._is_authenticated() or self.running:
+            return
+        cfg_name = (data or {}).get('configuration')
+        if cfg_name:
+            self.select_configuration(cfg_name)
 
     def _set_program_handler(self, data):
         if not self._is_authenticated() or self.running:
@@ -293,7 +323,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
 
             run = self.db.get_run(id)
             report_name = f'report_{run.dut}_{run.program}_{run.start_date.strftime("%Y_%m_%d_%H_%M_%S")}'.replace(' ','_')
-            return (TestReport(run).generate(), report_name)
+            return (TestReport(run, config=self.config).generate(), report_name)
         except ValueError:
             return ('','')
 
@@ -305,7 +335,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
 
             run = self.db.get_run(id)
             report_name = f'report_{run.dut}_{run.program}_{run.start_date.strftime("%Y_%m_%d_%H_%M_%S")}'.replace(' ','_')
-            return (TestReport(run).generate_pdf(), report_name)
+            return (TestReport(run, config=self.config).generate_pdf(), report_name)
         except ValueError:
             return (b'', '')
 
@@ -681,6 +711,83 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
             )
         self._discover_asset_manual_controls(self.assets)
         self._clear_setup()
+
+    def driver_versions(self) -> dict[str, str]:
+        """Override in subclasses to report instrument/driver package versions in System Info."""
+        return {}
+
+    def system_info(self) -> dict:
+        """Return structured tester identity, software state, hashes, dates, and driver versions."""
+        def _mtime(path_str: str) -> str:
+            try:
+                if path_str and os.path.isfile(path_str):
+                    return datetime.fromtimestamp(os.path.getmtime(path_str)).strftime('%Y-%m-%d %H:%M:%S')
+            except OSError:
+                pass
+            return ''
+
+        cfg = self.config
+        st = self.station_config
+        duts_cfg = getattr(self, 'duts_configuration', None) or {}
+        active_cfg = getattr(self, 'active_configuration', None) or {}
+        env = self.environment_info()
+        try:
+            drivers = dict(self.driver_versions() or {})
+        except Exception:
+            drivers = {}
+        return {
+            'tester_name': self.name,
+            'tester_part_number': (
+                (getattr(st, 'station_part_number', '') or '').strip()
+                or (getattr(cfg, 'tester_part_number', None) or '')
+            ),
+            'tester_revision': (
+                (getattr(st, 'station_revision', '') or '').strip()
+                or (getattr(cfg, 'tester_revision', None) or '')
+            ),
+            'station_id': self.station_id,
+            'station_serial_number': (getattr(st, 'station_serial_number', '') or '').strip(),
+            'hostname': env.get('hostname', ''),
+            'sw_name': getattr(cfg, 'tester_sw_name', None) or self.name,
+            'sw_part_number': getattr(cfg, 'tester_sw_part_number', None) or '',
+            'sw_revision': getattr(cfg, 'tester_sw_revision', None) or self.version,
+            'framework_version': env.get('framework_version', ''),
+            'python_version': env.get('python_version', ''),
+            'os': env.get('os', ''),
+            'config_name': (
+                (active_cfg.get('name') or '').strip()
+                or (duts_cfg.get('name') or '').strip()
+                or (getattr(cfg, 'config_name', None) or '')
+            ),
+            'config_part_number': (
+                (active_cfg.get('part_number') or '').strip()
+                or (duts_cfg.get('part_number') or '').strip()
+                or (getattr(cfg, 'config_part_number', None) or '')
+            ),
+            'config_revision': (
+                (active_cfg.get('revision') or '').strip()
+                or (duts_cfg.get('revision') or '').strip()
+                or (getattr(cfg, 'config_revision', None) or '')
+            ),
+            'config_hash': getattr(self, 'config_hash', '') or '',
+            'station_config_hash': getattr(self, 'station_config_hash', '') or '',
+            'duts_updated_at': _mtime(getattr(cfg, 'duts_file', '')),
+            'station_config_updated_at': _mtime(getattr(cfg, 'station_config_file', '')),
+            'corporate_classification': getattr(cfg, 'corporate_classification', None) or '',
+            'security_classification': getattr(cfg, 'security_classification', None) or '',
+            'report_form_version': getattr(cfg, 'report_form_version', None) or '',
+            'demo_mode': self.demo_mode,
+            'started_at': getattr(self, '_started_at', ''),
+            'drivers': drivers,
+        }
+
+    @property
+    def demo_mode(self) -> bool:
+        """True when running with simulated hardware (via TesterConfig or station.json)."""
+        return bool(
+            getattr(self.config, 'demo_mode', False)
+            or getattr(self.station_config, 'demo_mode', False)
+        )
 
     @property
     def station_id(self) -> str:
