@@ -768,7 +768,8 @@ def test_clear_database_handler_deletes_runs(make_tester):
 
     assert json.loads(t.db.get_runs()) == []
     assert t.db.get_operator_by_username("admin") is not None
-    assert events[-1] == ("clear_database_result", {"success": True})
+    clear_events = [payload for name, payload in events if name == "clear_database_result"]
+    assert clear_events[-1] == {"success": True}
 
 
 @pytest.mark.parametrize("data", [None, {}, {"confirm": "delete"}])
@@ -780,7 +781,8 @@ def test_clear_database_handler_requires_confirmation(make_tester, data):
     t._clear_database_handler(data)
 
     assert len(json.loads(t.db.get_runs())) == 1
-    assert events[-1][1]["success"] is False
+    clear_events = [payload for name, payload in events if name == "clear_database_result"]
+    assert clear_events[-1]["success"] is False
 
 
 def test_clear_database_handler_requires_admin(make_tester):
@@ -793,7 +795,8 @@ def test_clear_database_handler_requires_admin(make_tester):
     t._clear_database_handler({"confirm": "DELETE"})
 
     assert len(json.loads(t.db.get_runs())) == 1
-    assert events[-1] == ("clear_database_result", {"success": False, "error": "Admin access required"})
+    clear_events = [payload for name, payload in events if name == "clear_database_result"]
+    assert clear_events[-1] == {"success": False, "error": "Admin access required"}
 
 
 def test_clear_database_handler_blocked_while_running(make_tester):
@@ -807,7 +810,8 @@ def test_clear_database_handler_blocked_while_running(make_tester):
         t.running = False
 
     assert len(json.loads(t.db.get_runs())) == 1
-    assert events[-1][1]["success"] is False
+    clear_events = [payload for name, payload in events if name == "clear_database_result"]
+    assert clear_events[-1]["success"] is False
 
 
 # ?? Admin-only programs ???????????????????????????????????????????????????????

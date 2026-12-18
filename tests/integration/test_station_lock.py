@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import pathlib
 
-import pymupdf
+import pytest
 
 from tester.Operator import hash_password
 from tester.TestReport import TestReport
 
 
 def test_station_lock_lifecycle_drift_deduplication_and_reports(make_tester, tmp_path):
+    pymupdf = pytest.importorskip("pymupdf")
     tester = make_tester(require_login=True)
     client = tester.interface.app.test_client()
 
