@@ -45,6 +45,7 @@ class TesterRequest(Enum):
     RunState = "run"
     RunItem = "run_item"
     SetDut = "set_dut"
+    SetConfiguration = "set_configuration"
     SetProgram = "set_program"
     StartRun = "start_run"
     StopRun = "stop_run"
@@ -90,6 +91,7 @@ class TesterIf:
         self.start_run_handler = None
         self.stop_run_handler = None
         self.set_dut_handler = None
+        self.set_configuration_handler = None
         self.set_program_handler = None
         self.get_dut_image_handler = None
         self.get_company_logo_handler = None
@@ -142,6 +144,7 @@ class TesterIf:
         self.register_request(TesterRequest.StartRun.value, self._start_run_handler)
         self.register_request(TesterRequest.StopRun.value, self._stop_run_handler)
         self.register_request(TesterRequest.SetDut.value, self._set_dut_handler)
+        self.register_request(TesterRequest.SetConfiguration.value, self._set_configuration_handler)
         self.register_request(TesterRequest.SetProgram.value, self._set_program_handler)
         self.register_request(TesterRequest.GetState.value, self._get_state_handler)
         self.register_request(TesterRequest.Reload.value, self._reload_handler)
@@ -542,6 +545,10 @@ class TesterIf:
     def _set_dut_handler(self, data):
         if self.set_dut_handler:
             self.set_dut_handler(data)
+
+    def _set_configuration_handler(self, data):
+        if self.set_configuration_handler:
+            self.set_configuration_handler(data)
 
     def _set_program_handler(self, data):
         if self.set_program_handler:

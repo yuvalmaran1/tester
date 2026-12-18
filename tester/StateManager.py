@@ -101,6 +101,7 @@ class StateManagerMixin:
         self.state['tester'] = {
             "version": self.version,
             "fw_version": version("tester"),
+            "demo_mode": bool(getattr(self, 'demo_mode', False)),
             "active_test": self.active_test,
             "name": self.name,
             "description": self.description,
@@ -129,6 +130,7 @@ class StateManagerMixin:
             "has_manual": self._get_manual_handler() is not None,
             "manual_controls": self._visible_manual_controls(),
             "station_lock": getattr(self, "station_lock_state", None),
+            "system_info": self.system_info() if hasattr(self, "system_info") else None,
         }
         if emit:
             self._emit_coalesced(TesterRequest.Tester.value, 'tester')
@@ -148,10 +150,24 @@ class StateManagerMixin:
 
     def _update_dut(self, emit=True):
         if self.active_dut:
+            configs = [
+                {
+                    "name": c.get("name", ""),
+                    "part_number": c.get("part_number", ""),
+                    "revision": c.get("revision", ""),
+                    "description": c.get("description", ""),
+                }
+                for c in (getattr(self.active_dut, 'configurations', None) or [])
+            ]
+            active_cfg = getattr(self, 'active_configuration', None) or {}
             self.state['dut'] = {
                 "name": self.active_dut.name,
                 "description": self.active_dut.description,
+                "part_number": getattr(self.active_dut, 'part_number', self.active_dut.product_id),
                 "product_id": self.active_dut.product_id,
+                "revision": getattr(self.active_dut, 'revision', ''),
+                "configurations": configs,
+                "active_configuration": active_cfg.get("name", ""),
             }
             self._update_tester(emit)
             self._update_programs(emit)

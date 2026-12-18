@@ -256,7 +256,9 @@ def duts_flowables(duts_path: Path, styles):
     for dut in data.get("duts", []):
         flow.append(_Heading(dut.get("name", "Device"), styles["h2"], 1))
         info = [["Description", _text(dut.get("description", ""))],
-                ["Product ID", _text(dut.get("product_id", ""))]]
+                ["Part Number", _text(dut.get("part_number") or dut.get("product_id", ""))]]
+        if dut.get("revision"):
+            info.append(["Revision", _text(dut.get("revision", ""))])
         image = (duts_path.parent / dut["image"]) if dut.get("image") else None
         info_table = _table(info, styles, col_widths=[30 * mm, TEXT_W - 30 * mm - (50 * mm if image else 0)],
                             header=False)
