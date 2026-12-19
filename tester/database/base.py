@@ -11,7 +11,8 @@ class DatabaseInterface(ABC):
     # Text columns of the runs table added for station/environment traceability.
     # Existing databases are migrated by adding any that are missing.
     RUN_TRACE_COLS = ('station_id', 'hostname', 'framework_version', 'python_version', 'os',
-                      'metadata', 'abort_reason', 'aborted_by', 'lock_status', 'lock_details')
+                      'metadata', 'abort_reason', 'aborted_by', 'lock_status', 'lock_details',
+                      'run_kind')
     # Subset that can change while the run executes; rewritten by update_run_end().
     RUN_END_TRACE_COLS = ('metadata', 'abort_reason', 'aborted_by')
 
@@ -125,6 +126,13 @@ class DatabaseInterface(ABC):
         elif query_params.get('dut'):
             filters.append('r.dut = ' + param_placeholder)
             params.append(query_params['dut'])
+
+        if query_params.get('kinds'):
+            kinds = query_params['kinds'].split(',')
+            placeholders = ', '.join([param_placeholder] * len(kinds))
+            # Runs recorded before run_kind existed are production runs
+            filters.append(f"COALESCE(NULLIF(r.run_kind, ''), 'production') IN ({placeholders})")
+            params.extend(kinds)
 
         if query_params.get('stations'):
             stations = query_params['stations'].split(',')

@@ -31,6 +31,7 @@ from reportlab.platypus import (Image, KeepTogether, ListFlowable, ListItem, Pag
 from reportlab.platypus.tableofcontents import TableOfContents
 
 from . import content
+from ..TestProgram import run_kind_label
 
 MANUAL_FILE = "user-manual.pdf"
 ACCENT = colors.HexColor("#4f46e5")
@@ -281,6 +282,8 @@ def duts_flowables(duts_path: Path, styles):
                     label = entry.get("name") or entry.get("testsuite")
                     names.append(f"{label} (x{entry['reps']})" if entry.get("reps", 1) > 1 else label)
             notes = []
+            if prog.get("kind") and prog.get("kind") != "production":
+                notes.append(f"station maintenance ({run_kind_label(prog['kind']).lower()})")
             if prog.get("admin_only"):
                 notes.append("administrators only")
             if prog.get("retry"):

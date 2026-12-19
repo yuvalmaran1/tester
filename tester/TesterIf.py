@@ -526,6 +526,7 @@ class TesterIf:
                     'duts': duts,
                     'dut': dut,  # fallback for backward compatibility
                     'stations': request.args.get('stations'),
+                    'kinds': request.args.get('kinds'),
                     'results': results,
                     'result': result,  # fallback for backward compatibility
                     'start_date': start_date,

@@ -255,7 +255,7 @@ class RunExecutorMixin:
                 raise PermissionError(
                     f"program '{self.active_program.name}' can only be run by an administrator")
 
-            if self.active_program.sn_generator is None and not self.serial_number:
+            if self.active_program.needs_serial_input and not self.serial_number:
                 raise ValueError("serial number is required")
 
             self.running = True
@@ -523,7 +523,8 @@ class RunExecutorMixin:
         program_info = {
             'name': self.active_program.name,
             'description': self.active_program.description,
-            'attr': program_attr
+            'attr': program_attr,
+            'kind': self.active_program.kind,
         }
         self.test_run = TestRun(tester_info, dut_info, program_info)
 

@@ -1,6 +1,7 @@
 'use client';
 import { TableCell, TableRow } from '@mui/material';
 import _ from 'lodash';
+import RunKindBadge from './RunKindBadge';
 
 const RESULT_META = {
     PASS: { color: '#10b981', bg: 'rgba(16,185,129,0.12)', border: 'rgba(16,185,129,0.3)' },
@@ -87,6 +88,11 @@ export default function TestRunRow({ row }) {
                     style={{ color: 'var(--text-secondary)', fontSize: '0.875rem' }}>
                     {_.get(row, 'program', '')}
                 </a>
+            </TableCell>
+
+            {/* Kind */}
+            <TableCell>
+                <RunKindBadge kind={_.get(row, 'run_kind')} />
             </TableCell>
 
             {/* Serial Number */}

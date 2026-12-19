@@ -144,6 +144,8 @@ class StateManagerMixin:
     def _update_programs(self, emit=True):
         if self.active_dut:
             self.state['programs'] = [p.name for p in self.active_dut.programs if self._program_allowed(p)]
+            self.state['program_kinds'] = {
+                p.name: p.kind for p in self.active_dut.programs if self._program_allowed(p)}
             self._update_tester(emit)
             if emit:
                 self.interface.emit_event(TesterRequest.State.value, self.state)
@@ -210,6 +212,8 @@ class StateManagerMixin:
                 "attr_schema": self.active_program.attr_schema,
                 "test_cases": test_cases,
                 "has_sn_generator": self.active_program.sn_generator is not None,
+                "kind": self.active_program.kind,
+                "needs_serial_number": self.active_program.needs_serial_input,
             }
             self._update_tester(emit)
             if emit:

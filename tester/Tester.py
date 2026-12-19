@@ -530,7 +530,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self.serial_number = self.active_program.default_serial_number
         if (
             not self.serial_number
-            and self.active_program.sn_generator is None
+            and self.active_program.needs_serial_input
             and self.current_operator
             and self.current_operator.get('role') == 'admin'
         ):

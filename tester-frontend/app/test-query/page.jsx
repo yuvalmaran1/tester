@@ -22,7 +22,9 @@ import axios from 'axios';
 import * as React from "react";
 import ResultPlot from '../components/ResultPlot';
 import TestHistogram from '../components/TestHistogram';
+import RunKindBadge from '../components/RunKindBadge';
 import { useConnection } from '../contexts/ConnectionContext';
+import { RUN_KINDS, runKindLabel } from '../runKinds';
 
 const RESULT_META = {
     PASS:    { color: '#10b981', bg: 'rgba(16,185,129,0.12)',  border: 'rgba(16,185,129,0.3)'  },
@@ -67,6 +69,7 @@ export default function TestQueryPage() {
     const [selectedPrograms, setSelectedPrograms] = React.useState([]);
     const [selectedDuts, setSelectedDuts] = React.useState([]);
     const [selectedStations, setSelectedStations] = React.useState([]);
+    const [selectedKinds, setSelectedKinds] = React.useState([]);
     const [selectedResults, setSelectedResults] = React.useState([]);
     const [startDate, setStartDate] = React.useState(null);
     const [endDate, setEndDate] = React.useState(null);
@@ -99,6 +102,7 @@ export default function TestQueryPage() {
             programs:   selectedPrograms.join(',') || undefined,
             duts:       selectedDuts.join(',')    || undefined,
             stations:   selectedStations.join(',') || undefined,
+            kinds:      selectedKinds.join(',')    || undefined,
             results:    selectedResults.join(',') || undefined,
             start_date: startDate ? startDate.toISOString().split('T')[0] : undefined,
             end_date:   endDate   ? endDate.toISOString().split('T')[0]   : undefined,
@@ -107,11 +111,11 @@ export default function TestQueryPage() {
         axios.get("/query_test_results", { params })
             .then(r => { setTestResults(r.data); setLoading(false); })
             .catch(() => setLoading(false));
-    }, [selectedTests, selectedPrograms, selectedDuts, selectedStations, selectedResults, startDate, endDate, isOnline]);
+    }, [selectedTests, selectedPrograms, selectedDuts, selectedStations, selectedKinds, selectedResults, startDate, endDate, isOnline]);
 
     const clearFilters = () => {
         setSelectedTests([]); setSelectedPrograms([]); setSelectedDuts([]); setSelectedStations([]);
-        setSelectedResults([]); setStartDate(null); setEndDate(null); setTestResults([]);
+        setSelectedKinds([]); setSelectedResults([]); setStartDate(null); setEndDate(null); setTestResults([]);
     };
 
     React.useEffect(() => {
@@ -119,9 +123,9 @@ export default function TestQueryPage() {
     }, [isOnline, getAvailableTests, getAvailablePrograms, getAvailableDuts, getAvailableStations]);
 
     React.useEffect(() => { setTestResults([]); },
-        [selectedTests, selectedPrograms, selectedDuts, selectedStations, selectedResults, startDate, endDate]);
+        [selectedTests, selectedPrograms, selectedDuts, selectedStations, selectedKinds, selectedResults, startDate, endDate]);
 
-    const MultiSelect = ({ label, value, onChange, options }) => (
+    const MultiSelect = ({ label, value, onChange, options, labelOf = (o) => o }) => (
         <FormControl fullWidth size="small">
             <InputLabel>{label}</InputLabel>
             <Select
@@ -132,7 +136,7 @@ export default function TestQueryPage() {
                 renderValue={(selected) => (
                     <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
                         {selected.map(v => (
-                            <Chip key={v} label={v} size="small"
+                            <Chip key={v} label={labelOf(v)} size="small"
                                 sx={{ backgroundColor: 'rgba(99,102,241,0.15)', color: '#818cf8',
                                       border: '1px solid rgba(99,102,241,0.3)', borderRadius: '4px',
                                       fontSize: '0.7rem', fontWeight: 600 }} />
@@ -140,7 +144,7 @@ export default function TestQueryPage() {
                     </Box>
                 )}
             >
-                {options.map(o => <MenuItem key={o} value={o}>{o}</MenuItem>)}
+                {options.map(o => <MenuItem key={o} value={o}>{labelOf(o)}</MenuItem>)}
             </Select>
         </FormControl>
     );
@@ -167,6 +171,7 @@ export default function TestQueryPage() {
                     <MultiSelect label="Programs"           value={selectedPrograms} onChange={setSelectedPrograms} options={availablePrograms} />
                     <MultiSelect label="Devices Under Test" value={selectedDuts}     onChange={setSelectedDuts}     options={availableDuts}     />
                     <MultiSelect label="Stations"           value={selectedStations} onChange={setSelectedStations} options={availableStations} />
+                    <MultiSelect label="Run Kinds"          value={selectedKinds}    onChange={setSelectedKinds}    options={RUN_KINDS} labelOf={runKindLabel} />
                     <MultiSelect
                         label="Results" value={selectedResults} onChange={setSelectedResults}
                         options={['PASS','INCOMPLETE','FAIL','ERROR','SKIPPED','ABORTED']}
@@ -238,6 +243,7 @@ export default function TestQueryPage() {
                                 <TableRow>
                                     <TableCell sx={{ width: 60 }}>Run</TableCell>
                                     <TableCell>Program</TableCell>
+                                    <TableCell>Kind</TableCell>
                                     <TableCell>DUT</TableCell>
                                     <TableCell>Station</TableCell>
                                     <TableCell>Suite</TableCell>
@@ -258,6 +264,7 @@ export default function TestQueryPage() {
                                                     #{r.run_id || '—'}
                                                 </TableCell>
                                                 <TableCell sx={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{r.Program || '—'}</TableCell>
+                                                <TableCell><RunKindBadge kind={r.Kind} /></TableCell>
                                                 <TableCell sx={{ fontSize: '0.85rem', fontWeight: 500 }}>{r.DUT || '—'}</TableCell>
                                                 <TableCell sx={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{r.Station || '—'}</TableCell>
                                                 <TableCell sx={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{r.Suite || '—'}</TableCell>

@@ -13,6 +13,7 @@ import pyjson5 as json
 
 from .StationConfig import write_json_file
 from .TestCase import TestCase
+from .TestProgram import RUN_KINDS
 
 # Marks a suite that is stored in its own file (a ``{"path": ...}`` entry in duts.json)
 FILE_KEY = '_file'
@@ -205,6 +206,15 @@ def validate_dut_config(data) -> list:
         for pi, prog in enumerate(programs):
             pp = p + ['programs', pi]
             pname = _check_name(prog, pp, 'Program', prog_names, errors)
+            kind = prog.get('kind')
+            if kind not in (None, '') and kind not in RUN_KINDS:
+                errors.append({'path': pp + ['kind'],
+                               'message': f"Program '{pname}': invalid kind '{kind}' "
+                                          f"(expected one of: {', '.join(RUN_KINDS)})"})
+            rsn = prog.get('require_serial_number')
+            if rsn is not None and not isinstance(rsn, bool):
+                errors.append({'path': pp + ['require_serial_number'],
+                               'message': f"Program '{pname}': require_serial_number must be true or false"})
             sn = prog.get('sn_generator')
             if sn:
                 _check_class(sn.get('module'), sn.get('test'), pp + ['sn_generator'],

@@ -16,6 +16,7 @@ class TestRun:
         self.program = program.get('name','')
         self.program_desc = program.get('description', '')
         self.program_attr = program.get('attr', {})  # Store program attributes
+        self.run_kind = program.get('kind') or 'production'  # production | calibration | self_test | verification
         self.start_date: datetime = None
         self.end_date: datetime = None
         self.result = TestResult.TestEval.UNKNOWN
@@ -104,7 +105,8 @@ class TestRun:
         program = {
             "name": d['program'],
             "description": d['program_desc'],
-            "attr": d.get('program_attr', {})
+            "attr": d.get('program_attr', {}),
+            "kind": d.get('run_kind') or 'production',
         }
 
         run = TestRun(tester=tester, dut=dut, program=program)

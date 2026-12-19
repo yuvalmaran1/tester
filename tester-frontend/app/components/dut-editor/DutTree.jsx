@@ -2,6 +2,7 @@
 import { useRef, useState } from 'react';
 import { Icon, typeMeta } from './icons';
 import { FILE_KEY, splitKey } from './treeModel';
+import { RUN_KIND_COLORS, RUN_KIND_LABELS } from '../../runKinds';
 
 const BADGE = {
     abort: { bg: 'rgba(239,68,68,0.18)', color: '#ef4444' },
@@ -12,7 +13,11 @@ const BADGE = {
     lock: { bg: 'rgba(245,158,11,0.18)', color: '#d97706' },
     attr: { bg: 'rgba(99,102,241,0.18)', color: '#6366f1' },
     file: { bg: 'rgba(100,116,139,0.18)', color: '#64748b' },
+    calibration: RUN_KIND_COLORS.calibration,
+    self_test: RUN_KIND_COLORS.self_test,
+    verification: RUN_KIND_COLORS.verification,
 };
+const KIND_SHORT = { calibration: 'CAL', self_test: 'SELF', verification: 'VER' };
 
 const Badge = ({ kind, title, children }) => (
     <span className="dte-badge" title={title} style={{ background: BADGE[kind].bg, color: BADGE[kind].color }}>{children}</span>
@@ -27,6 +32,9 @@ function badges(row, obj) {
         if (obj.skip) b.push(<Badge key="s" kind="skip" title="Skipped by default">SKIP</Badge>);
     }
     if (row.kind === 'suite' && obj[FILE_KEY]) b.push(<Badge key="f" kind="file" title={`Stored in ${obj[FILE_KEY]}`}>FILE</Badge>);
+    if (row.kind === 'program' && KIND_SHORT[obj.kind]) {
+        b.push(<Badge key="k" kind={obj.kind} title={`Kind: ${RUN_KIND_LABELS[obj.kind]}`}>{KIND_SHORT[obj.kind]}</Badge>);
+    }
     if (row.kind === 'program' && obj.admin_only) b.push(<Badge key="l" kind="lock" title="Admin only">ADMIN</Badge>);
     if (row.kind === 'ref') {
         if (obj.reps > 1) b.push(<Badge key="r" kind="reps" title="Repetitions">×{obj.reps}</Badge>);

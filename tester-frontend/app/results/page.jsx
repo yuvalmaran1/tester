@@ -5,6 +5,9 @@ import _ from 'lodash';
 import * as React from "react";
 import TestRunRow from '../components/TestRunRow';
 import { useConnection } from '../contexts/ConnectionContext';
+import { RUN_KINDS, runKindLabel, runKindOf } from '../runKinds';
+
+const EMPTY_FILTERS = { dut: '', program: '', kind: '', serial_number: '', operator: '', station_id: '', result: '' };
 
 const RESULTS = ['', 'PASS', 'INCOMPLETE', 'FAIL', 'ERROR', 'SKIPPED', 'ABORTED'];
 
@@ -23,7 +26,7 @@ export default function ResultsPage() {
     const { isOnline, connecting } = useConnection();
     const [runs, setRuns] = React.useState([]);
     const [loading, setLoading] = React.useState(true);
-    const [filters, setFilters] = React.useState({ dut: '', program: '', serial_number: '', operator: '', station_id: '', result: '' });
+    const [filters, setFilters] = React.useState(EMPTY_FILTERS);
 
     const getState = React.useCallback(() => {
         if (!isOnline) { setLoading(false); return; }
@@ -50,6 +53,7 @@ export default function ResultsPage() {
             return String(_.get(r, field, '') || '').toLowerCase().includes(fv.toLowerCase());
         };
         if (filters.result && r.result !== filters.result) return false;
+        if (filters.kind && runKindOf(r.run_kind) !== filters.kind) return false;
         return match('dut', 'dut') && match('program', 'program') &&
             match('serial_number', 'serial_number') && match('operator', 'operator') &&
             match('station_id', 'station_id');
@@ -78,7 +82,7 @@ export default function ResultsPage() {
                 <div className="flex items-center gap-3">
                     {hasFilters && (
                         <button
-                            onClick={() => setFilters({ dut: '', program: '', serial_number: '', operator: '', station_id: '', result: '' })}
+                            onClick={() => setFilters(EMPTY_FILTERS)}
                             className="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
                             style={{ backgroundColor: 'rgba(239,68,68,0.1)', color: '#f87171', border: '1px solid rgba(239,68,68,0.25)' }}
                         >
@@ -117,6 +121,7 @@ export default function ResultsPage() {
                                 <TableCell align="center" sx={{ width: 72 }}>ID</TableCell>
                                 <TableCell>Device</TableCell>
                                 <TableCell>Program</TableCell>
+                                <TableCell>Kind</TableCell>
                                 <TableCell>Serial Number</TableCell>
                                 <TableCell>Operator</TableCell>
                                 <TableCell>Station</TableCell>
@@ -134,6 +139,25 @@ export default function ResultsPage() {
                                 <TableCell>
                                     <input style={FILTER_INPUT_SX} placeholder="Filter…" value={filters.program}
                                         onChange={e => setFilter('program', e.target.value)} />
+                                </TableCell>
+                                <TableCell>
+                                    <Select
+                                        value={filters.kind}
+                                        onChange={e => setFilter('kind', e.target.value)}
+                                        displayEmpty
+                                        size="small"
+                                        sx={{
+                                            fontSize: '0.7rem', color: filters.kind ? 'var(--text-primary)' : 'var(--text-muted)',
+                                            '& .MuiOutlinedInput-notchedOutline': { borderColor: 'var(--border)' },
+                                            '& .MuiSvgIcon-root': { color: 'var(--text-muted)' },
+                                            minWidth: 96,
+                                        }}
+                                    >
+                                        <MenuItem value=""><em style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>All</em></MenuItem>
+                                        {RUN_KINDS.map(k => (
+                                            <MenuItem key={k} value={k} sx={{ fontSize: '0.75rem' }}>{runKindLabel(k)}</MenuItem>
+                                        ))}
+                                    </Select>
                                 </TableCell>
                                 <TableCell>
                                     <input style={FILTER_INPUT_SX} placeholder="Filter…" value={filters.serial_number}
@@ -172,7 +196,7 @@ export default function ResultsPage() {
                         <TableBody>
                             {filtered.length === 0 ? (
                                 <TableRow>
-                                    <TableCell colSpan={10} align="center" sx={{ py: 6, color: 'var(--text-secondary)', fontSize: '0.875rem' }}>
+                                    <TableCell colSpan={11} align="center" sx={{ py: 6, color: 'var(--text-secondary)', fontSize: '0.875rem' }}>
                                         No runs match the current filters
                                     </TableCell>
                                 </TableRow>

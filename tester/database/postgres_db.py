@@ -14,9 +14,9 @@ class PostgreSQLDatabase(DatabaseInterface):
     """PostgreSQL database implementation with connection pooling."""
 
     RUNS_TABLE = "runs"
-    RUNS_COLS_DEF = "run_id SERIAL PRIMARY KEY, tester TEXT, tester_ver TEXT, dut TEXT, dut_desc TEXT, dut_product_id TEXT, dut_image TEXT, program TEXT, program_desc TEXT, start_date TEXT, end_date TEXT, result TEXT, log TEXT, attachment BYTEA, program_modified BOOLEAN, program_attr TEXT, operator TEXT, serial_number TEXT, config_hash TEXT, station_config_hash TEXT, station_id TEXT, hostname TEXT, framework_version TEXT, python_version TEXT, os TEXT, metadata TEXT, abort_reason TEXT, aborted_by TEXT, lock_status TEXT, lock_details TEXT"
-    RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by, lock_status, lock_details"
-    RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number, station_id, abort_reason, aborted_by, lock_status"
+    RUNS_COLS_DEF = "run_id SERIAL PRIMARY KEY, tester TEXT, tester_ver TEXT, dut TEXT, dut_desc TEXT, dut_product_id TEXT, dut_image TEXT, program TEXT, program_desc TEXT, start_date TEXT, end_date TEXT, result TEXT, log TEXT, attachment BYTEA, program_modified BOOLEAN, program_attr TEXT, operator TEXT, serial_number TEXT, config_hash TEXT, station_config_hash TEXT, station_id TEXT, hostname TEXT, framework_version TEXT, python_version TEXT, os TEXT, metadata TEXT, abort_reason TEXT, aborted_by TEXT, lock_status TEXT, lock_details TEXT, run_kind TEXT"
+    RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by, lock_status, lock_details, run_kind"
+    RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number, station_id, abort_reason, aborted_by, lock_status, run_kind"
     RESULT_TABLE = "results"
     RESULT_COLS_DEF = "result_id SERIAL PRIMARY KEY, run_id INTEGER, date TEXT, suite TEXT, name TEXT, tolerance TEXT, value TEXT, unit TEXT, result TEXT, comment TEXT, infoonly INTEGER, skip INTEGER, attr TEXT, result_type TEXT, role TEXT"
     RESULT_COLS = "run_id, date, suite, name, tolerance, value, unit, result, comment, infoonly, skip, attr, result_type, role"
@@ -240,7 +240,9 @@ class PostgreSQLDatabase(DatabaseInterface):
                 run_keys = self.RUNS_REPORT_COLS.replace(' ', '').split(',')
                 runs_dict = []
                 for r in runs:
-                    runs_dict.append({run_keys[i]: r[i] for i in range(len(run_keys))})
+                    row = {run_keys[i]: r[i] for i in range(len(run_keys))}
+                    row['run_kind'] = row.get('run_kind') or 'production'  # legacy runs
+                    runs_dict.append(row)
 
                 return json.dumps(runs_dict)
         finally:
@@ -301,7 +303,7 @@ class PostgreSQLDatabase(DatabaseInterface):
             with conn.cursor() as cursor:
                 # Build the query - join results with runs to get DUT and program info
                 query = f'''
-                    SELECT res.run_id, res.date, res.suite, res.name, res.tolerance, res.value, res.unit, res.result, res.comment, res.infoonly, res.skip, res.attr, res.result_type, res.role, r.dut, r.program, r.station_id
+                    SELECT res.run_id, res.date, res.suite, res.name, res.tolerance, res.value, res.unit, res.result, res.comment, res.infoonly, res.skip, res.attr, res.result_type, res.role, r.dut, r.program, r.station_id, r.run_kind
                     FROM {self.RESULT_TABLE} res
                     JOIN {self.RUNS_TABLE} r ON res.run_id = r.run_id
                     WHERE 1=1
@@ -331,6 +333,7 @@ class PostgreSQLDatabase(DatabaseInterface):
                     dut = r[len(result_keys)]      # DUT is the next column after result columns
                     program = r[len(result_keys) + 1]  # Program is the column after DUT
                     station = r[len(result_keys) + 2]
+                    kind = r[len(result_keys) + 3]
 
                     # Reconstruct TestResult object
                     try:
@@ -340,6 +343,7 @@ class PostgreSQLDatabase(DatabaseInterface):
                         test_result_dict['DUT'] = dut
                         test_result_dict['Program'] = program
                         test_result_dict['Station'] = station or ''
+                        test_result_dict['Kind'] = kind or 'production'
                         test_result_dict['run_id'] = result_dict['run_id']
                         results_list.append(test_result_dict)
                     except Exception as e:

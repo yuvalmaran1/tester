@@ -6,6 +6,33 @@ from .TestCase import TestCase
 from .TestConfig import TestConfig, parse_retry
 from .TestSuite import TestSuite
 
+# What a program is for. Production runs test units; the others are station
+# maintenance activities, recorded with their kind so they can be told apart.
+RUN_KINDS = ('production', 'calibration', 'self_test', 'verification')
+DEFAULT_RUN_KIND = 'production'
+RUN_KIND_LABELS = {
+    'production': 'Production',
+    'calibration': 'Calibration',
+    'self_test': 'Self-test',
+    'verification': 'Verification',
+}
+
+
+def run_kind_label(kind) -> str:
+    kind = kind or DEFAULT_RUN_KIND
+    return RUN_KIND_LABELS.get(kind, str(kind))
+
+
+def parse_run_kind(value) -> str:
+    """Normalise a program/run ``kind``; missing or empty means production."""
+    if value is None or value == '':
+        return DEFAULT_RUN_KIND
+    kind = str(value).strip().lower()
+    if kind not in RUN_KINDS:
+        raise ValueError(f"invalid program kind '{value}' (expected one of: {', '.join(RUN_KINDS)})")
+    return kind
+
+
 class TestProgram:
     def __init__(self) -> None:
         self.name = "untitled"
@@ -17,8 +44,28 @@ class TestProgram:
         self.sn_generator = None       # StringTestCase instance, or None for manual UI input
         self.default_serial_number = ''  # pre-filled value when program is selected
         self.admin_only = False          # only operators with the admin role may select/run it
+        self.kind = DEFAULT_RUN_KIND     # production | calibration | self_test | verification
+        self.require_serial_number = None  # None = default for the kind (production only)
         self.retry = 0                   # extra attempts of the whole program after a FAIL/ERROR
         self.retry_delay = 0.0
+
+    @property
+    def is_maintenance(self) -> bool:
+        return self.kind != DEFAULT_RUN_KIND
+
+    @property
+    def needs_serial_input(self) -> bool:
+        """True when the operator must type a serial number before running.
+
+        Production programs ask for one unless an ``sn_generator`` supplies it;
+        maintenance programs (calibration, self-test, verification) do not,
+        unless the program sets ``require_serial_number: true``.
+        """
+        if self.sn_generator is not None:
+            return False
+        if self.require_serial_number is not None:
+            return self.require_serial_number
+        return not self.is_maintenance
 
     @staticmethod
     def from_dict(d, test_suits: List[TestSuite], assets=None, debug_reload: bool = False):
@@ -29,6 +76,9 @@ class TestProgram:
         p.attr_schema = d.get('attr_schema', {"type": "object", "properties": {}})
         p.default_serial_number = d.get('default_serial_number', '')
         p.admin_only = bool(d.get('admin_only', False))
+        p.kind = parse_run_kind(d.get('kind'))
+        if d.get('require_serial_number') is not None:
+            p.require_serial_number = bool(d.get('require_serial_number'))
         p.retry = parse_retry(d.get('retry', 0))
         p.retry_delay = float(d.get('retry_delay', 0.0))
 

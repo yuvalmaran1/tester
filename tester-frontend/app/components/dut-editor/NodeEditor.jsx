@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { RUN_KINDS, RUN_KIND_LABELS } from '../../runKinds';
 import { Icon, typeMeta } from './icons';
 import {
     FILE_KEY, ID, inheritedAttrs, renameSuite, resultType, suiteUsage, testModule,
@@ -496,6 +497,21 @@ function ProgramEditor({ node, model, catalog, edit, onSelect }) {
                             onCommit={(v) => edit((o) => setOpt(o, 'default_serial_number', v))} />
                     </Field>
                     <Field label="Description" full><TextInput value={p.description} label="Description" onCommit={(v) => edit((o) => setOpt(o, 'description', v))} /></Field>
+                    <Field label="Kind" hint="Calibration, self-test and verification are station maintenance runs">
+                        <Select label="Program kind" value={p.kind || 'production'}
+                            options={RUN_KINDS.map((k) => ({ value: k, label: RUN_KIND_LABELS[k] }))}
+                            onChange={(v) => edit((o) => setOpt(o, 'kind', v, 'production'))} />
+                    </Field>
+                    <Field label="Serial number input" hint={sn ? 'Not used: the generator supplies it' : undefined}>
+                        <Select label="Serial number input"
+                            value={p.require_serial_number === undefined || p.require_serial_number === null ? '' : String(p.require_serial_number)}
+                            options={[
+                                { value: '', label: (p.kind || 'production') === 'production' ? 'Default (required)' : 'Default (not asked)' },
+                                { value: 'true', label: 'Required' },
+                                { value: 'false', label: 'Not asked' },
+                            ]}
+                            onChange={(v) => edit((o) => setOpt(o, 'require_serial_number', v === '' ? undefined : v === 'true'))} />
+                    </Field>
                     <RetryFields obj={p} edit={edit} hint="Extra attempts of the whole program" />
                     <div style={{ gridColumn: '1 / -1' }}>
                         <Check checked={p.admin_only} onChange={(v) => edit((o) => setOpt(o, 'admin_only', v, false))}>Admin only — operators cannot select this program</Check>

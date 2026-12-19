@@ -168,6 +168,16 @@
           "default": false,
           "description": "When true, only operators with the 'admin' role may select or run this program."
         },
+        "kind": {
+          "type": "string",
+          "enum": ["production", "calibration", "self_test", "verification"],
+          "default": "production",
+          "description": "What the program is for. Production programs test units; calibration, self_test and verification are station maintenance activities, recorded on each run as run_kind."
+        },
+        "require_serial_number": {
+          "type": "boolean",
+          "description": "Whether the operator must enter a serial number before running. Defaults to true for production programs and false for maintenance kinds. Ignored when an sn_generator is present."
+        },
         "default_serial_number": {
           "type": "string",
           "description": "Pre-filled serial number when this program is selected."

@@ -32,8 +32,10 @@ import Image from 'next/image';
 import * as React from 'react';
 import LogModal from './components/LogModal';
 import TestDialog from './components/TestDialog';
+import RunKindBadge from './components/RunKindBadge';
 import TestResultRow from './components/TestResultRow';
 import { useConnection } from './contexts/ConnectionContext';
+import { runKindOf } from './runKinds';
 import { SocketContext, socket } from './socket';
 
 const SUITE_RESULT_META = {
@@ -71,6 +73,7 @@ export default function Home() {
     const [tester, setTester] = React.useState({});
     const [duts, setDuts] = React.useState([]);
     const [programs, setPrograms] = React.useState([]);
+    const [programKinds, setProgramKinds] = React.useState({});
     const [activeDut, setActiveDut] = React.useState({});
     const [activeProgram, setActiveProgram] = React.useState({});
     const [run, setRun] = React.useState([]);
@@ -132,6 +135,7 @@ export default function Home() {
                 setSerialNumber(_.get(data, 'tester.serial_number', ''));
                 setDuts(_.get(data, 'duts', []));
                 setPrograms(_.get(data, 'programs', []));
+                setProgramKinds(_.get(data, 'program_kinds', {}) || {});
                 setActiveDut(_.get(data, 'dut', {}));
                 setActiveProgram(_.get(data, 'program', {}));
                 setShowAttr(Object.keys(_.get(data, 'program.attr_schema.properties', {})).length > 0);
@@ -292,8 +296,12 @@ export default function Home() {
 
     const running = _.get(tester, 'running', false);
     const stopping = _.get(tester, 'stopping', false);
-    const hasSNGenerator = _.get(activeProgram, 'has_sn_generator', false);
-    const snMissing = !running && !hasSNGenerator && !serialNumber;
+    // Serial input is hidden when a generator supplies it, and for maintenance
+    // programs (calibration, self-test, verification) unless they ask for one.
+    const needsSerial = _.get(activeProgram, 'needs_serial_number',
+        !_.get(activeProgram, 'has_sn_generator', false));
+    const activeKind = runKindOf(_.get(activeProgram, 'kind'));
+    const snMissing = !running && needsSerial && !serialNumber;
 
     const hasAttr = Object.keys(
         _.get(activeProgram, 'attr_schema.properties', {})
@@ -455,7 +463,12 @@ export default function Home() {
                                             <span style={{ color: 'var(--text-muted)' }}>Select program…</span>
                                         </MenuItem>
                                         {programs.map((p, i) => (
-                                            <MenuItem key={i} value={p}>{p}</MenuItem>
+                                            <MenuItem key={i} value={p}>
+                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                                                    {p}
+                                                    {runKindOf(programKinds[p]) !== 'production' && <RunKindBadge kind={programKinds[p]} />}
+                                                </span>
+                                            </MenuItem>
                                         ))}
                                     </Select>
                                 </FormControl>
@@ -463,8 +476,14 @@ export default function Home() {
                         </div>
                     </div>
 
-                    {/* Row 2.5: Serial number (hidden when program has a generator) */}
-                    {!_.get(activeProgram, 'has_sn_generator', false) && (
+                    {/* Row 2.5: Serial number (hidden when a generator supplies it or for maintenance programs) */}
+                    {activeKind !== 'production' && !needsSerial && (
+                        <div className="text-xs" style={{ color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <RunKindBadge kind={activeKind} />
+                            Station maintenance program — no serial number to enter.
+                        </div>
+                    )}
+                    {needsSerial && (
                         <div>
                             <label className="block text-xs font-medium mb-1" style={{ color: snMissing ? 'var(--fail)' : 'var(--text-muted)' }}>
                                 Unit Serial Number {snMissing && <span style={{ fontWeight: 400 }}>— required</span>}

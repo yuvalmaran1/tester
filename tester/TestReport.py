@@ -5,6 +5,7 @@ import plotly.graph_objects as go
 import plotly.offline
 from collections import Counter
 from .TestRun import TestRun
+from .TestProgram import run_kind_label
 import pathlib
 from datetime import timedelta
 import tempfile
@@ -507,6 +508,7 @@ class TestReport:
         program_rows = [
             ("Program", self.run.program),
             ("Description", self.run.program_desc),
+            ("Kind", run_kind_label(getattr(self.run, 'run_kind', ''))),
             ("Start Time", started),
             ("Operator", operator),
         ]
@@ -1906,6 +1908,8 @@ html[data-theme="dark"] .company-logo{background:rgba(255,255,255,0.95);padding:
             f'<span class="info-value">{program_name}</span></div>'
             f'<div class="info-item"><span class="info-label">Description</span>'
             f'<span class="info-value">{program_desc}</span></div>'
+            f'<div class="info-item"><span class="info-label">Kind</span>'
+            f'<span class="info-value">{run_kind_label(getattr(self.run, "run_kind", ""))}</span></div>'
             f'<div class="info-item"><span class="info-label">Start Time</span>'
             f'<span class="info-value text-mono">{start_str}</span></div>'
             f'<div class="info-item"><span class="info-label">Duration</span>'

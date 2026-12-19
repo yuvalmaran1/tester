@@ -414,6 +414,23 @@ Set `"admin_only": true` on a program (e.g. calibration or engineering programs)
 
 Admin-only programs are hidden from the program list for other operators and cannot be selected or run by them — the backend refuses the run from the UI and returns `403` from the REST API. When an admin logs out while such a program is selected, the tester switches to the first program the next operator may use.
 
+### Program kind (maintenance programs)
+
+Every program has a `kind` that says what it is for. It is stored on each run as `run_kind`, shown on the Runs and Tests pages (with a filter) and in the run report, and synced upstream unchanged:
+
+| `kind` | Use |
+|---|---|
+| `production` (default) | Testing units |
+| `calibration` | Station calibration |
+| `self_test` | Station self-test |
+| `verification` | Verification against a reference (golden) unit |
+
+```jsonc
+{ "name": "Station Calibration", "kind": "calibration", "admin_only": true, "testsuites": ["Calibration"] }
+```
+
+Maintenance programs (every kind except `production`) do not ask for a unit serial number. Set `"require_serial_number": true` to ask for one anyway (for example the serial of a reference unit), or `false` to stop a production program from asking. An `sn_generator` always takes precedence. Programs without `kind` behave exactly as before.
+
 ### Retry on failure
 
 Tests, suites and programs can be retried automatically when they end in `FAIL` or `ERROR`. `retry` is the number of **extra** attempts; `retry_delay` (seconds, optional) waits between attempts:
