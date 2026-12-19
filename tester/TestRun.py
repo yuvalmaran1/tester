@@ -82,6 +82,8 @@ class TestRun:
             self.result = TestResult.TestEval.FAIL
         elif res_counter[TestResult.TestEval.ERROR] > 0:
             self.result = TestResult.TestEval.ERROR
+        elif self.program_modified:
+            self.result = TestResult.TestEval.INCOMPLETE
         elif res_counter[TestResult.TestEval.PASS] > 0:
             self.result = TestResult.TestEval.PASS
         else:

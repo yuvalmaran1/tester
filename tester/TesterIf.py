@@ -95,6 +95,7 @@ class TesterIf:
         self.set_program_handler = None
         self.get_dut_image_handler = None
         self.get_company_logo_handler = None
+        self.get_app_icon_handler = None
         self.get_manual_handler = None
         self.get_report_handler = None
         self.get_pdf_report_handler = None
@@ -130,6 +131,7 @@ class TesterIf:
         self.read_manual_control_handler = None
         self.invoke_manual_action_handler = None
         self.invoke_manual_console_handler = None
+        self.upload_manual_file_handler = None
         self.get_station_lock_handler = None
         self.lock_station_handler = None
         self.unlock_station_handler = None
@@ -196,6 +198,7 @@ class TesterIf:
         self._add_endpoint(endpoint='/controls', endpoint_name='/controls', handler=self.controls_handler)
         self._add_endpoint(endpoint='/manifest.json', endpoint_name='/manifest.json', handler=self.manifest_handler)
         self._add_endpoint(endpoint='/favicon.ico', endpoint_name='/favicon.ico', handler=self.favicon_handler)
+        self._add_endpoint(endpoint='/icon.svg', endpoint_name='/icon.svg', handler=self.favicon_handler)
         self._add_endpoint(endpoint='/<path:path>', endpoint_name='/<path:path>', handler=self.file_handler)
         self._add_endpoint(endpoint='/dut_image', endpoint_name='/dut_image', handler=self._get_dut_image_handler)
         self._add_endpoint(endpoint='/company_logo', endpoint_name='/company_logo', handler=self._get_company_logo_handler)
@@ -217,6 +220,7 @@ class TesterIf:
         self._add_endpoint(endpoint='/api/controls/<control_id>/readings', endpoint_name='/api/controls/<control_id>/readings', methods=['GET'], handler=self._read_manual_control_endpoint)
         self._add_endpoint(endpoint='/api/controls/<control_id>/actions/<action_name>', endpoint_name='/api/controls/<control_id>/actions/<action_name>', methods=['POST'], handler=self._invoke_manual_action_endpoint)
         self._add_endpoint(endpoint='/api/controls/<control_id>/console', endpoint_name='/api/controls/<control_id>/console', methods=['POST'], handler=self._invoke_manual_console_endpoint)
+        self._add_endpoint(endpoint='/api/controls/<control_id>/upload', endpoint_name='/api/controls/<control_id>/upload', methods=['POST'], handler=self._upload_manual_file_endpoint)
         self._add_endpoint(endpoint='/api/station/lock', endpoint_name='/api/station/lock_get', methods=['GET'], handler=self._get_station_lock_endpoint)
         self._add_endpoint(endpoint='/api/station/lock', endpoint_name='/api/station/lock_post', methods=['POST'], handler=self._lock_station_endpoint)
         self._add_endpoint(endpoint='/api/station/unlock', endpoint_name='/api/station/unlock', methods=['POST'], handler=self._unlock_station_endpoint)
@@ -376,7 +380,19 @@ class TesterIf:
         payload, status = self.invoke_manual_console_handler(control_id, command.strip())
         return self._json_response(payload, status)
 
+    def _upload_manual_file_endpoint(self, control_id):
+        if not self.upload_manual_file_handler:
+            return self._json_response({"success": False, "error": "Not configured"}, 503)
+        uploaded = request.files.get("file")
+        if uploaded is None or not uploaded.filename:
+            return self._json_response({"success": False, "error": "No file uploaded"}, 400)
+        payload, status = self.upload_manual_file_handler(control_id, uploaded.filename, uploaded.read())
+        return self._json_response(payload, status)
+
     def favicon_handler(self):
+        icon = self.get_app_icon_handler() if self.get_app_icon_handler else None
+        if icon:
+            return send_file(icon)
         return send_from_directory(FRONTEND_BUILD_PATH, 'icon.svg', mimetype='image/svg+xml')
 
     def manifest_handler(self):

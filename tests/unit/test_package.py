@@ -163,3 +163,118 @@ def test_desktop_main_always_calls_os_exit_on_window_exception(tmp_path, monkeyp
     desktop.main(tmp_path / "entry.py", "App", "TestApp", argv=[])
     assert exited == [1]
     assert not (tmp_path / "TestApp.pid").exists()
+
+
+def test_desktop_main_calls_os_exit_when_window_closes(tmp_path, monkeypatch):
+    from tester import desktop
+    from tester.Tester import Tester
+
+    exited = []
+    on_close_called = []
+
+    def fake_run_window(entry, name, url, data_dir, log_path, on_close=None):
+        assert on_close is not None
+        on_close_called.append(True)
+        on_close()
+
+    monkeypatch.setenv("TESTER_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(desktop, "redirect_output", lambda p: None)
+    monkeypatch.setattr(desktop, "run_window", fake_run_window)
+    monkeypatch.setattr(Tester, "_active_instance", None)
+    monkeypatch.setattr(desktop.os, "_exit", lambda code: exited.append(code))
+
+    desktop.main(tmp_path / "entry.py", "App", "TestApp", argv=[])
+    assert on_close_called == [True]
+    assert exited == [0]
+    assert not (tmp_path / "TestApp.pid").exists()
+
+
+def test_desktop_main_uses_active_tester_shutdown_path(tmp_path, monkeypatch):
+    from tester import desktop
+    from tester.Tester import Tester
+
+    shutdown_called = []
+
+    class FakeTester:
+        def _perform_process_exit(self):
+            shutdown_called.append(True)
+
+    monkeypatch.setenv("TESTER_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(desktop, "redirect_output", lambda p: None)
+    monkeypatch.setattr(desktop, "run_window", lambda *a, **kw: None)
+    monkeypatch.setattr(Tester, "_active_instance", FakeTester())
+
+    desktop.main(tmp_path / "entry.py", "App", "TestApp", argv=[])
+    assert shutdown_called == [True]
+
+
+def test_desktop_read_entry_version(tmp_path):
+    from tester import desktop
+
+    entry = tmp_path / "my_tester.py"
+    entry.write_text('# comment\n__version__ = "2.4.1"\n', encoding="utf-8")
+    assert desktop._read_entry_version(entry) == "2.4.1"
+    assert desktop._read_entry_version(tmp_path / "missing.py") == ""
+
+
+def test_bundle_tools_extracts_matching_executable_from_zip(tmp_path, monkeypatch):
+    import zipfile
+    from tester import package
+
+    zip_path = tmp_path / "cache" / "tools" / "probe-rs-probe-rs-tools.zip"
+    zip_path.parent.mkdir(parents=True)
+    with zipfile.ZipFile(zip_path, "w") as z:
+        z.writestr("probe-rs-tools/probe-rs.exe", b"MZ-fake-probe-rs")
+        z.writestr("probe-rs-tools/README.txt", b"readme")
+
+    monkeypatch.setattr(package, "_download", lambda url, dest: zip_path)
+    tool = package.ToolAsset(
+        name="probe-rs",
+        url="https://example.invalid/probe-rs-tools.zip",
+        extract=["**/probe-rs.exe", "probe-rs.exe"],
+    )
+    out_dir = tmp_path / "tools"
+    staged = package.bundle_tools([tool], out_dir, tmp_path / "cache")
+
+    assert [p.name for p in staged] == ["probe-rs.exe"]
+    assert (out_dir / "probe-rs.exe").read_bytes() == b"MZ-fake-probe-rs"
+    assert not (out_dir / "README.txt").exists()
+
+
+def test_resolve_icon_uses_default_or_converts_png(tmp_path):
+    from PIL import Image
+    from tester import package
+
+    # Default falls back to bundled tester Assets/app.ico
+    default_ico = package.resolve_icon(_cfg(), tmp_path, tmp_path / "stage")
+    assert default_ico is not None
+    assert default_ico.is_file()
+    assert default_ico.suffix == ".ico"
+
+    # Custom PNG is converted into stage/app.ico
+    png_path = tmp_path / "custom.png"
+    Image.new("RGBA", (64, 64), (16, 185, 129, 255)).save(png_path)
+    converted = package.resolve_icon(_cfg(icon="custom.png"), tmp_path, tmp_path / "stage")
+    assert converted == tmp_path / "stage" / "app.ico"
+    assert converted.is_file()
+
+
+def test_app_icon_favicon_route_default_and_custom(make_tester, tmp_path):
+    # Default serves the framework SVG icon
+    t_default = make_tester()
+    client = t_default.interface.app.test_client()
+    r1 = client.get("/favicon.ico")
+    r2 = client.get("/icon.svg")
+    assert r1.status_code == 200 and r1.mimetype == "image/svg+xml"
+    assert r2.status_code == 200 and r2.mimetype == "image/svg+xml"
+
+    # Custom app_icon serves the user-provided file on both routes
+    custom_icon = tmp_path / "custom.png"
+    custom_icon.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    t_custom = make_tester(app_icon=str(custom_icon))
+    client2 = t_custom.interface.app.test_client()
+    r3 = client2.get("/favicon.ico")
+    r4 = client2.get("/icon.svg")
+    assert r3.status_code == 200 and r3.data == b"\x89PNG\r\n\x1a\nfake"
+    assert r4.status_code == 200 and r4.data == b"\x89PNG\r\n\x1a\nfake"
+

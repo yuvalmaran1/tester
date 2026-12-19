@@ -3,6 +3,7 @@ import { materialCells, materialRenderers } from '@jsonforms/material-renderers'
 import { JsonForms } from '@jsonforms/react';
 import ClearIcon from '@mui/icons-material/Clear';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SearchIcon from '@mui/icons-material/Search';
@@ -158,6 +159,400 @@ function ResultDisplay({ result }) {
     );
 }
 
+const SEVEN_SEG_MAP = {
+    '0': [1, 1, 1, 1, 1, 1, 0],
+    '1': [0, 1, 1, 0, 0, 0, 0],
+    '2': [1, 1, 0, 1, 1, 0, 1],
+    '3': [1, 1, 1, 1, 0, 0, 1],
+    '4': [0, 1, 1, 0, 0, 1, 1],
+    '5': [1, 0, 1, 1, 0, 1, 1],
+    '6': [1, 0, 1, 1, 1, 1, 1],
+    '7': [1, 1, 1, 0, 0, 0, 0],
+    '8': [1, 1, 1, 1, 1, 1, 1],
+    '9': [1, 1, 1, 1, 0, 1, 1],
+    '-': [0, 0, 0, 0, 0, 0, 1],
+    ' ': [0, 0, 0, 0, 0, 0, 0],
+};
+
+// Standard 7-segment polygon coordinates in a 32x56 viewBox (slanted slightly right)
+const SEG_POLYGONS = [
+    '5,3 25,3 22,7 8,7',          // a (top)
+    '26,4 29,7 27,25 24,27 22,24 23,8', // b (top-right)
+    '24,29 27,31 25,49 22,52 20,48 21,32', // c (bottom-right)
+    '21,53 5,53 8,49 19,49',      // d (bottom)
+    '4,52 1,49 3,31 6,29 8,32 7,48', // e (bottom-left)
+    '6,27 3,25 5,7 8,4 10,8 9,24', // f (top-left)
+    '7,28 9,25 21,25 23,28 21,31 9,31', // g (middle)
+];
+
+function SevenSegmentDigit({ ch = ' ', dot = false, color = '#ff2424' }) {
+    const segs = SEVEN_SEG_MAP[ch] || SEVEN_SEG_MAP[' '];
+    const offColor = alpha(color, 0.12);
+    return (
+        <svg
+            width="28"
+            height="48"
+            viewBox="0 0 36 56"
+            style={{ display: 'block', overflow: 'visible' }}
+            aria-hidden="true"
+        >
+            <g transform="skewX(-6) translate(3, 0)">
+                {SEG_POLYGONS.map((pts, idx) => (
+                    <polygon
+                        key={idx}
+                        points={pts}
+                        fill={segs[idx] ? color : offColor}
+                        style={segs[idx] ? { filter: `drop-shadow(0 0 3px ${alpha(color, 0.75)})` } : undefined}
+                    />
+                ))}
+            </g>
+            <circle
+                cx="31"
+                cy="51"
+                r="2.6"
+                fill={dot ? color : offColor}
+                style={dot ? { filter: `drop-shadow(0 0 3px ${alpha(color, 0.75)})` } : undefined}
+            />
+        </svg>
+    );
+}
+
+function formatSevenSegment(value, decimals = 2, numDigits = 4) {
+    if (value === null || value === undefined || Number.isNaN(Number(value))) {
+        return Array.from({ length: numDigits }, () => ({ ch: '-', dot: false }));
+    }
+    const str = Number(value).toFixed(decimals);
+    const cells = [];
+    for (let i = 0; i < str.length; i += 1) {
+        const c = str[i];
+        if (c === '.') {
+            if (cells.length > 0) cells[cells.length - 1].dot = true;
+        } else {
+            cells.push({ ch: c, dot: false });
+        }
+    }
+    while (cells.length < numDigits) {
+        cells.unshift({ ch: ' ', dot: false });
+    }
+    return cells.slice(-numDigits);
+}
+
+function SevenSegmentDisplayPanel({
+    controlId,
+    display,
+    readingsData,
+    embeddedAction,
+    disabled,
+    onAfterAction,
+}) {
+    const theme = useTheme();
+    const channels = Array.isArray(display?.channels) ? display.channels : [];
+    const indicators = Array.isArray(display?.indicators) ? display.indicators : [];
+    const [formData, setFormData] = React.useState(() => embeddedAction?.defaults || {});
+    const [busy, setBusy] = React.useState(false);
+    const [outcome, setOutcome] = React.useState(null);
+    const [localState, setLocalState] = React.useState(undefined);
+
+    React.useEffect(() => {
+        setFormData(embeddedAction?.defaults || {});
+        setOutcome(null);
+        setLocalState(undefined);
+    }, [controlId, embeddedAction?.name, embeddedAction?.defaults]);
+
+    const ui = embeddedAction?.ui || null;
+    const liveStateEntry = ui?.state_reading && readingsData ? readingsData[ui.state_reading] : null;
+    const liveState = liveStateEntry && liveStateEntry.ok ? liveStateEntry.value : localState;
+
+    const inputFields = React.useMemo(() => {
+        if (!embeddedAction?.schema?.properties) return [];
+        const hidden = new Set();
+        if (ui?.mode === 'dual_buttons' && Array.isArray(ui.buttons)) {
+            for (const b of ui.buttons) {
+                if (b?.params) Object.keys(b.params).forEach((k) => hidden.add(k));
+            }
+        }
+        return Object.entries(embeddedAction.schema.properties).filter(([k]) => !hidden.has(k));
+    }, [embeddedAction, ui]);
+
+    const invokeEmbedded = async (paramOverrides, nextState) => {
+        if (!embeddedAction) return;
+        setBusy(true);
+        setOutcome(null);
+        try {
+            const payload = { ...(formData || {}), ...(paramOverrides || {}) };
+            const resp = await axios.post(
+                `/api/controls/${encodeURIComponent(controlId)}/actions/${encodeURIComponent(embeddedAction.name)}`,
+                payload,
+                { validateStatus: () => true }
+            );
+            const data = resp.data || {};
+            setOutcome({
+                success: Boolean(data.success),
+                error: data.error || (resp.status >= 400 ? `HTTP ${resp.status}` : null),
+            });
+            if (data.success) {
+                if (nextState !== undefined) setLocalState(nextState);
+                if (onAfterAction) onAfterAction();
+            }
+        } catch (err) {
+            setOutcome({ success: false, error: err?.message || 'Request failed' });
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const chassisBg =
+        theme.palette.mode === 'dark'
+            ? 'linear-gradient(180deg, #1e293b 0%, #172033 100%)'
+            : 'linear-gradient(180deg, #eef2f6 0%, #dde3ec 100%)';
+
+    return (
+        <Paper
+            variant="outlined"
+            sx={{
+                mb: 1.5,
+                p: 1.75,
+                borderRadius: 2,
+                background: chassisBg,
+                borderColor: theme.palette.mode === 'dark' ? '#334155' : '#cbd5e1',
+                boxShadow: theme.palette.mode === 'dark'
+                    ? '0 4px 16px rgba(0,0,0,0.35)'
+                    : '0 4px 14px rgba(15,23,42,0.08)',
+            }}
+        >
+            {/* Dark glass instrument bezel */}
+            <Box
+                sx={{
+                    backgroundColor: '#090b10',
+                    borderRadius: 1.5,
+                    p: 1.75,
+                    border: '2px solid #262b36',
+                    boxShadow: 'inset 0 2px 12px rgba(0,0,0,0.85)',
+                }}
+            >
+                {(display?.brand || display?.model) && (
+                    <Box
+                        sx={{
+                            display: 'flex',
+                            alignItems: 'baseline',
+                            justifyContent: 'space-between',
+                            flexWrap: 'wrap',
+                            gap: 1,
+                            mb: 1.25,
+                            pb: 0.75,
+                            borderBottom: '1px solid rgba(255,255,255,0.1)',
+                        }}
+                    >
+                        {display.brand && (
+                            <Typography
+                                sx={{
+                                    color: '#f8fafc',
+                                    fontWeight: 800,
+                                    fontSize: '0.92rem',
+                                    letterSpacing: '0.18em',
+                                    fontFamily: 'monospace',
+                                }}
+                            >
+                                {display.brand}
+                            </Typography>
+                        )}
+                        {display.model && (
+                            <Typography
+                                sx={{
+                                    color: '#cbd5e1',
+                                    fontWeight: 600,
+                                    fontSize: '0.7rem',
+                                    letterSpacing: '0.08em',
+                                    fontFamily: 'monospace',
+                                }}
+                            >
+                                {display.model}
+                            </Typography>
+                        )}
+                    </Box>
+                )}
+
+                <Box
+                    sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: 2.5,
+                    }}
+                >
+                    {/* 7-segment LED channels */}
+                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+                        {channels.map((ch, idx) => {
+                            const entry = readingsData?.[ch.reading];
+                            const rawVal = entry && entry.ok ? entry.value : null;
+                            const numDigits = ch.width || 4;
+                            const digits = formatSevenSegment(rawVal, ch.decimals ?? 2, numDigits);
+                            const color = ch.color || '#ff2424';
+                            return (
+                                <Box key={ch.reading || idx} sx={{ display: 'flex', alignItems: 'center', gap: 1.75 }}>
+                                    <Typography
+                                        sx={{
+                                            width: 20,
+                                            textAlign: 'center',
+                                            color: '#e2e8f0',
+                                            fontWeight: 700,
+                                            fontSize: '1.05rem',
+                                            fontFamily: 'monospace',
+                                        }}
+                                    >
+                                        {ch.label || ''}
+                                    </Typography>
+                                    <Box
+                                        sx={{ display: 'flex', alignItems: 'center', gap: 0.4 }}
+                                        aria-label={`${ch.label || ch.reading}: ${rawVal !== null ? Number(rawVal).toFixed(ch.decimals ?? 2) : 'N/A'}`}
+                                    >
+                                        {digits.map((d, dIdx) => (
+                                            <SevenSegmentDigit key={dIdx} ch={d.ch} dot={d.dot} color={color} />
+                                        ))}
+                                    </Box>
+                                </Box>
+                            );
+                        })}
+                    </Box>
+
+                    {/* LED status indicators */}
+                    {indicators.length > 0 && (
+                        <Box
+                            sx={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 1.1,
+                                pr: 1,
+                                pl: { sm: 2 },
+                                borderLeft: { sm: '1px solid rgba(255,255,255,0.08)' },
+                            }}
+                        >
+                            {indicators.map((ind, idx) => {
+                                const entry = readingsData?.[ind.reading];
+                                const on = Boolean(entry && entry.ok && entry.value);
+                                const ledColor = ind.color || '#ff2424';
+                                return (
+                                    <Box key={ind.reading || idx} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                        <Box
+                                            sx={{
+                                                width: 11,
+                                                height: 11,
+                                                borderRadius: '50%',
+                                                backgroundColor: on ? ledColor : '#2a181a',
+                                                border: '1px solid rgba(255,255,255,0.18)',
+                                                boxShadow: on ? `0 0 8px ${ledColor}` : 'none',
+                                                transition: 'all 150ms ease',
+                                            }}
+                                        />
+                                        <Typography
+                                            sx={{
+                                                color: on ? '#f8fafc' : '#94a3b8',
+                                                fontFamily: 'monospace',
+                                                fontWeight: 700,
+                                                fontSize: '0.78rem',
+                                                letterSpacing: '0.08em',
+                                            }}
+                                        >
+                                            {ind.label}
+                                        </Typography>
+                                    </Box>
+                                );
+                            })}
+                        </Box>
+                    )}
+                </Box>
+            </Box>
+
+            {/* Simple, readable embedded front-panel controls (e.g. Setpoints + ON / OFF) */}
+            {embeddedAction && (
+                <Box
+                    sx={{
+                        mt: 1.5,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: 1.5,
+                    }}
+                >
+                    <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1.25 }}>
+                        {inputFields.map(([fieldName, prop]) => (
+                            <TextField
+                                key={fieldName}
+                                size="small"
+                                type="number"
+                                label={prop.title || fieldName}
+                                value={formData?.[fieldName] ?? ''}
+                                disabled={disabled || busy}
+                                inputProps={{
+                                    min: prop.minimum,
+                                    max: prop.maximum,
+                                    step: 'any',
+                                }}
+                                onChange={(e) => {
+                                    const val = e.target.value === '' ? '' : Number(e.target.value);
+                                    setFormData((prev) => ({ ...(prev || {}), [fieldName]: val }));
+                                }}
+                                sx={{
+                                    width: 145,
+                                    backgroundColor: theme.palette.background.paper,
+                                    borderRadius: 1,
+                                }}
+                            />
+                        ))}
+                    </Box>
+
+                    {ui?.mode === 'dual_buttons' && Array.isArray(ui.buttons) && (
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                            {ui.buttons.map((btn, idx) => {
+                                const isActive =
+                                    btn.active_value !== undefined && liveState === btn.active_value;
+                                return (
+                                    <Button
+                                        key={btn.label || idx}
+                                        variant="contained"
+                                        color={btn.color || 'primary'}
+                                        disabled={disabled || busy || isActive}
+                                        onClick={() => invokeEmbedded(btn.params || {}, btn.active_value)}
+                                        sx={{
+                                            minWidth: 92,
+                                            py: 0.75,
+                                            px: 2.25,
+                                            fontSize: '0.88rem',
+                                            fontWeight: 800,
+                                            letterSpacing: '0.06em',
+                                            textTransform: 'none',
+                                            borderRadius: 1.25,
+                                            boxShadow: 'none',
+                                            '&.Mui-disabled': {
+                                                backgroundColor: theme.palette.action.disabledBackground,
+                                                color: theme.palette.action.disabled,
+                                            },
+                                        }}
+                                    >
+                                        {busy ? '…' : btn.label}
+                                    </Button>
+                                );
+                            })}
+                        </Box>
+                    )}
+                </Box>
+            )}
+
+            {outcome && !outcome.success && (
+                <Alert
+                    severity="error"
+                    onClose={() => setOutcome(null)}
+                    sx={{ mt: 1, py: 0.25, px: 1, fontSize: '0.75rem' }}
+                >
+                    {outcome.error}
+                </Alert>
+            )}
+        </Paper>
+    );
+}
+
 const COMPACT_JSONFORMS_SX = {
     '& .MuiGrid-container': { rowGap: '6px' },
     '& .MuiFormControl-root': { mb: 0.25, mt: 0 },
@@ -171,27 +566,143 @@ const COMPACT_JSONFORMS_SX = {
     '& .MuiSelect-select': { py: '5px !important' },
 };
 
-function ActionCard({ controlId, action, disabled, showGroup, onAfterAction }) {
+function ActionCard({ controlId, action, disabled, showGroup, readingsData, onAfterAction }) {
     const theme = useTheme();
+    const ui = action.ui || null;
+    const uiMode = ui?.mode || null;
     const [formData, setFormData] = React.useState(() => action.defaults || {});
     const [formErrors, setFormErrors] = React.useState([]);
     const [busy, setBusy] = React.useState(false);
     const [outcome, setOutcome] = React.useState(null);
     const [confirmOpen, setConfirmOpen] = React.useState(false);
+    const [pendingOverrides, setPendingOverrides] = React.useState(null);
+    const [localState, setLocalState] = React.useState(undefined);
+    const [uploadingField, setUploadingField] = React.useState(null);
+    const lastSyncedValuesRef = React.useRef({});
+
+    const fileFields = ui?.file_fields || null;
+
+    const handleFileSelect = async (fieldName, file) => {
+        if (!file) return;
+        setUploadingField(fieldName);
+        setOutcome(null);
+        try {
+            const fd = new FormData();
+            fd.append('file', file);
+            const resp = await axios.post(
+                `/api/controls/${encodeURIComponent(controlId)}/upload`,
+                fd,
+                { validateStatus: () => true }
+            );
+            const data = resp.data || {};
+            if (resp.status < 400 && data.success && data.path) {
+                setFormData((prev) => ({ ...(prev || {}), [fieldName]: data.path }));
+            } else {
+                setOutcome({
+                    success: false,
+                    error: data.error || `Upload failed (HTTP ${resp.status})`,
+                    errors: [],
+                });
+            }
+        } catch (err) {
+            setOutcome({
+                success: false,
+                error: err?.message || 'File upload failed',
+                errors: [],
+            });
+        } finally {
+            setUploadingField(null);
+        }
+    };
 
     React.useEffect(() => {
         setFormData(action.defaults || {});
         setOutcome(null);
         setFormErrors([]);
+        setLocalState(undefined);
+        lastSyncedValuesRef.current = {};
     }, [controlId, action.name, action.defaults]);
 
-    const runAction = async () => {
+    // Sync any dynamic option fields whose external value reading changed
+    React.useEffect(() => {
+        const dynOpts = ui?.dynamic_options;
+        if (!dynOpts || !readingsData) return;
+        const updates = {};
+        for (const [field, spec] of Object.entries(dynOpts)) {
+            if (!spec?.value_reading) continue;
+            const entry = readingsData[spec.value_reading];
+            if (entry && entry.ok && entry.value !== undefined && entry.value !== null) {
+                if (lastSyncedValuesRef.current[field] !== entry.value) {
+                    lastSyncedValuesRef.current[field] = entry.value;
+                    updates[field] = entry.value;
+                }
+            }
+        }
+        if (Object.keys(updates).length > 0) {
+            setFormData((prev) => ({ ...(prev || {}), ...updates }));
+        }
+    }, [ui, readingsData]);
+
+    const liveReadingEntry = ui?.state_reading && readingsData ? readingsData[ui.state_reading] : null;
+    const liveState = liveReadingEntry && liveReadingEntry.ok ? liveReadingEntry.value : localState;
+
+    const effectiveSchema = React.useMemo(() => {
+        if (!action.schema) return null;
+        const clone = JSON.parse(JSON.stringify(action.schema));
+        const props = clone.properties || {};
+
+        // Inject live enum options from readings when dynamic_options is specified
+        const dynOpts = ui?.dynamic_options;
+        if (dynOpts && readingsData) {
+            for (const [field, spec] of Object.entries(dynOpts)) {
+                if (!props[field] || !spec?.reading) continue;
+                const entry = readingsData[spec.reading];
+                if (entry && entry.ok && Array.isArray(entry.value) && entry.value.length > 0) {
+                    const opts = [...entry.value];
+                    const cur = formData?.[field];
+                    if (cur && !opts.includes(cur)) {
+                        opts.unshift(cur);
+                    }
+                    props[field].enum = opts;
+                }
+            }
+        }
+
+        // Hide parameters that are controlled directly by dedicated UI buttons/switches/file pickers
+        const hiddenParams = new Set();
+        if (uiMode === 'dual_buttons' && Array.isArray(ui?.buttons)) {
+            for (const btn of ui.buttons) {
+                if (btn?.params && typeof btn.params === 'object') {
+                    for (const k of Object.keys(btn.params)) hiddenParams.add(k);
+                }
+            }
+        } else if (uiMode === 'toggle' && ui?.param) {
+            hiddenParams.add(ui.param);
+        }
+        if (fileFields && typeof fileFields === 'object') {
+            for (const k of Object.keys(fileFields)) hiddenParams.add(k);
+        }
+
+        for (const k of hiddenParams) {
+            delete props[k];
+        }
+        if (Array.isArray(clone.required)) {
+            clone.required = clone.required.filter((k) => !hiddenParams.has(k));
+        }
+
+        return Object.keys(props).length > 0 ? clone : null;
+    }, [action.schema, ui, uiMode, readingsData, formData]);
+
+    const runAction = async (paramOverrides = null, nextStateValue = undefined) => {
         setBusy(true);
         setOutcome(null);
         try {
+            const payload = action.has_params
+                ? { ...(formData || {}), ...(paramOverrides || {}) }
+                : (paramOverrides || {});
             const resp = await axios.post(
                 `/api/controls/${encodeURIComponent(controlId)}/actions/${encodeURIComponent(action.name)}`,
-                action.has_params ? formData : {},
+                payload,
                 { validateStatus: () => true }
             );
             const data = resp.data || {};
@@ -202,8 +713,13 @@ function ActionCard({ controlId, action, disabled, showGroup, onAfterAction }) {
                 errors: data.errors || [],
                 duration_ms: data.duration_ms,
             });
-            if (data.success && onAfterAction) {
-                onAfterAction();
+            if (data.success) {
+                if (nextStateValue !== undefined) {
+                    setLocalState(nextStateValue);
+                }
+                if (onAfterAction) {
+                    onAfterAction();
+                }
             }
         } catch (err) {
             setOutcome({
@@ -216,15 +732,16 @@ function ActionCard({ controlId, action, disabled, showGroup, onAfterAction }) {
         }
     };
 
-    const handleInvokeClick = () => {
+    const handleInvokeClick = (paramOverrides = null, nextStateValue = undefined) => {
         if (action.confirm) {
+            setPendingOverrides({ paramOverrides, nextStateValue });
             setConfirmOpen(true);
         } else {
-            runAction();
+            runAction(paramOverrides, nextStateValue);
         }
     };
 
-    const hasValidationErrors = action.has_params && formErrors.length > 0;
+    const hasValidationErrors = Boolean(effectiveSchema) && formErrors.length > 0;
     const accentColor = outcome
         ? outcome.success
             ? theme.palette.success.main
@@ -298,7 +815,7 @@ function ActionCard({ controlId, action, disabled, showGroup, onAfterAction }) {
                     )}
                 </Box>
 
-                {!action.has_params && (
+                {!action.has_params && !uiMode && (
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
                         {outcome?.duration_ms !== undefined && (
                             <Typography
@@ -314,7 +831,7 @@ function ActionCard({ controlId, action, disabled, showGroup, onAfterAction }) {
                             color={action.danger ? 'error' : 'primary'}
                             size="small"
                             disabled={disabled || busy}
-                            onClick={handleInvokeClick}
+                            onClick={() => handleInvokeClick()}
                             startIcon={busy ? <CircularProgress size={12} color="inherit" /> : <PlayArrowIcon sx={{ fontSize: '15px !important' }} />}
                             sx={{
                                 minWidth: 0,
@@ -333,11 +850,65 @@ function ActionCard({ controlId, action, disabled, showGroup, onAfterAction }) {
                 )}
             </Box>
 
+            {/* File selector fields (editable path + Browse button) */}
+            {fileFields && Object.entries(fileFields).map(([fieldName, spec]) => {
+                const isUploading = uploadingField === fieldName;
+                const label = spec?.label || action.schema?.properties?.[fieldName]?.title || fieldName;
+                return (
+                    <Box key={fieldName} sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                        <TextField
+                            fullWidth
+                            size="small"
+                            label={label}
+                            value={formData?.[fieldName] ?? ''}
+                            disabled={disabled || busy || isUploading}
+                            onChange={(e) => {
+                                const val = e.target.value;
+                                setFormData((prev) => ({ ...(prev || {}), [fieldName]: val }));
+                            }}
+                            sx={{
+                                '& .MuiInputBase-root': { fontSize: '0.78rem', fontFamily: 'monospace' },
+                                '& .MuiInputBase-input': { py: '5px', px: '8px' },
+                                '& .MuiInputLabel-root': { fontSize: '0.76rem' },
+                            }}
+                        />
+                        <Button
+                            component="label"
+                            variant="outlined"
+                            size="small"
+                            disabled={disabled || busy || isUploading}
+                            startIcon={isUploading ? <CircularProgress size={12} /> : <FolderOpenIcon sx={{ fontSize: '15px !important' }} />}
+                            sx={{
+                                flexShrink: 0,
+                                px: 1.1,
+                                py: 0.45,
+                                fontSize: '0.74rem',
+                                fontWeight: 600,
+                                textTransform: 'none',
+                                borderRadius: 1,
+                            }}
+                        >
+                            {isUploading ? '…' : 'Browse'}
+                            <input
+                                type="file"
+                                hidden
+                                accept={spec?.accept || undefined}
+                                onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    e.target.value = '';
+                                    if (f) handleFileSelect(fieldName, f);
+                                }}
+                            />
+                        </Button>
+                    </Box>
+                );
+            })}
+
             {/* Compact parameter form */}
-            {action.has_params && action.schema && (
+            {effectiveSchema && (
                 <Box sx={COMPACT_JSONFORMS_SX}>
                     <JsonForms
-                        schema={action.schema}
+                        schema={effectiveSchema}
                         data={formData}
                         renderers={materialRenderers}
                         cells={materialCells}
@@ -350,15 +921,89 @@ function ActionCard({ controlId, action, disabled, showGroup, onAfterAction }) {
                 </Box>
             )}
 
-            {/* Footer Run bar for parameterized actions */}
-            {action.has_params && (
+            {/* Dual side-by-side state buttons (e.g. ON / OFF) */}
+            {uiMode === 'dual_buttons' && Array.isArray(ui?.buttons) && (
+                <Box sx={{ mt: 'auto', pt: 0.25, display: 'flex', alignItems: 'center', gap: 1 }}>
+                    {ui.buttons.map((btn, idx) => {
+                        const isActive =
+                            btn.active_value !== undefined && liveState === btn.active_value;
+                        return (
+                            <Button
+                                key={btn.label || idx}
+                                variant="contained"
+                                color={btn.color || 'primary'}
+                                size="small"
+                                disabled={disabled || busy || hasValidationErrors || isActive}
+                                onClick={() => handleInvokeClick(btn.params || {}, btn.active_value)}
+                                sx={{
+                                    flex: 1,
+                                    py: 0.45,
+                                    fontSize: '0.78rem',
+                                    fontWeight: 700,
+                                    textTransform: 'none',
+                                    borderRadius: 1,
+                                    boxShadow: 'none',
+                                    '&.Mui-disabled': {
+                                        backgroundColor: theme.palette.action.disabledBackground,
+                                        color: theme.palette.action.disabled,
+                                    },
+                                }}
+                            >
+                                {busy ? '…' : btn.label}
+                            </Button>
+                        );
+                    })}
+                </Box>
+            )}
+
+            {/* Live state toggle switch (e.g. Connect / Disconnect) */}
+            {uiMode === 'toggle' && ui?.param && (
+                <Box sx={{ mt: 'auto', pt: 0.25, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                    <FormControlLabel
+                        sx={{ m: 0 }}
+                        control={
+                            <Switch
+                                size="small"
+                                color="success"
+                                checked={Boolean(liveState)}
+                                disabled={disabled || busy || hasValidationErrors}
+                                onChange={(e) => {
+                                    const next = e.target.checked;
+                                    handleInvokeClick({ [ui.param]: next }, next);
+                                }}
+                            />
+                        }
+                        label={
+                            <Typography variant="caption" sx={{ fontWeight: 600, fontSize: '0.76rem' }}>
+                                {busy
+                                    ? 'Updating…'
+                                    : liveState
+                                        ? (ui.on_label || 'On')
+                                        : (ui.off_label || 'Off')}
+                            </Typography>
+                        }
+                    />
+                    {outcome?.duration_ms !== undefined && (
+                        <Typography
+                            variant="caption"
+                            color="text.secondary"
+                            sx={{ fontFamily: 'monospace', fontSize: '0.68rem', fontVariantNumeric: 'tabular-nums' }}
+                        >
+                            {outcome.duration_ms} ms
+                        </Typography>
+                    )}
+                </Box>
+            )}
+
+            {/* Footer Run bar for standard parameterized actions */}
+            {action.has_params && !uiMode && (
                 <Box sx={{ mt: 'auto', pt: 0.25, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
                     <Button
                         variant={action.danger ? 'outlined' : 'contained'}
                         color={action.danger ? 'error' : 'primary'}
                         size="small"
                         disabled={disabled || busy || hasValidationErrors}
-                        onClick={handleInvokeClick}
+                        onClick={() => handleInvokeClick()}
                         startIcon={busy ? <CircularProgress size={12} color="inherit" /> : <PlayArrowIcon sx={{ fontSize: '15px !important' }} />}
                         sx={{
                             px: 1.25,
@@ -442,7 +1087,9 @@ function ActionCard({ controlId, action, disabled, showGroup, onAfterAction }) {
                         variant="contained"
                         onClick={() => {
                             setConfirmOpen(false);
-                            runAction();
+                            const pending = pendingOverrides;
+                            setPendingOverrides(null);
+                            runAction(pending?.paramOverrides ?? null, pending?.nextStateValue);
                         }}
                     >
                         Confirm
@@ -637,8 +1284,19 @@ function RawConsolePanel({ controlId, consoleSpec, disabled }) {
 export default function ManualControlPanel({ descriptor, disabled, disabledReason, embedded = false }) {
     const theme = useTheme();
     const groups = React.useMemo(() => descriptor?.groups || [], [descriptor]);
-    const actions = React.useMemo(() => descriptor?.actions || [], [descriptor]);
+    const displaySpec = descriptor?.display || null;
+    const embeddedActionName = displaySpec?.embed_action || null;
+    const allActions = React.useMemo(() => descriptor?.actions || [], [descriptor]);
+    const embeddedAction = React.useMemo(
+        () => (embeddedActionName ? allActions.find((a) => a.name === embeddedActionName) || null : null),
+        [allActions, embeddedActionName]
+    );
+    const actions = React.useMemo(
+        () => (embeddedAction ? allActions.filter((a) => a.name !== embeddedAction.name) : allActions),
+        [allActions, embeddedAction]
+    );
     const readings = React.useMemo(() => descriptor?.readings || [], [descriptor]);
+    const visibleReadings = React.useMemo(() => readings.filter((r) => !r.hidden), [readings]);
     const hasReadings = readings.length > 0;
 
     const defaultGroup = groups.length > 1 ? groups[0] : '__all__';
@@ -682,6 +1340,12 @@ export default function ManualControlPanel({ descriptor, disabled, disabledReaso
             setReadingsBusy(false);
         }
     }, [descriptor?.id, hasReadings, disabled]);
+
+    React.useEffect(() => {
+        if (!disabled && hasReadings) {
+            fetchReadings();
+        }
+    }, [descriptor?.id, disabled, hasReadings, fetchReadings]);
 
     React.useEffect(() => {
         if (!autoPoll || disabled || !hasReadings) return undefined;
@@ -810,9 +1474,9 @@ export default function ManualControlPanel({ descriptor, disabled, disabledReaso
                 </Box>
 
                 {/* Inline compact telemetry strip */}
-                {hasReadings && (
+                {visibleReadings.length > 0 && (
                     <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, mt: 1, pt: 1, borderTop: `1px solid ${theme.palette.divider}` }}>
-                        {readings.map((r) => {
+                        {visibleReadings.map((r) => {
                             const entry = readingsData[r.name];
                             const dotColor = statusDotColor(entry, theme);
                             return (
@@ -861,6 +1525,18 @@ export default function ManualControlPanel({ descriptor, disabled, disabledReaso
                 <Alert severity="warning" sx={{ mb: 1.5, py: 0.5 }}>
                     {disabledReason}
                 </Alert>
+            )}
+
+            {/* Optional Bench Instrument Display (e.g. 7-segment LED front panel) */}
+            {displaySpec?.type === 'seven_segment' && (
+                <SevenSegmentDisplayPanel
+                    controlId={descriptor.id}
+                    display={displaySpec}
+                    readingsData={readingsData}
+                    embeddedAction={embeddedAction}
+                    disabled={disabled}
+                    onAfterAction={hasReadings ? fetchReadings : undefined}
+                />
             )}
 
             {/* Collapsible Raw Console right at the top — zero scrolling */}
@@ -960,6 +1636,7 @@ export default function ManualControlPanel({ descriptor, disabled, disabledReaso
                                 action={action}
                                 disabled={disabled}
                                 showGroup={isSearching || selectedGroup === '__all__'}
+                                readingsData={readingsData}
                                 onAfterAction={hasReadings ? fetchReadings : undefined}
                             />
                         </Grid>

@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import queue
+import re
 import runpy
 import socket
 import subprocess
@@ -32,6 +33,28 @@ from pathlib import Path
 
 LOGGER = logging.getLogger("tester.desktop")
 LOG_MAX_BYTES = 5_000_000
+_VERSION_RE = re.compile(r'^__version__\s*=\s*["\']([^"\']+)["\']', re.MULTILINE)
+
+
+def _read_entry_version(entry: Path) -> str:
+    """Best-effort read of ``__version__`` from the entry script without importing it."""
+    try:
+        text = entry.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    match = _VERSION_RE.search(text)
+    return match.group(1).strip() if match else ""
+
+
+def _shutdown_active_tester(exit_code: int = 0) -> None:
+    """Shut down using the active Tester's WebUI exit path, or fall back to os._exit."""
+    try:
+        from tester.Tester import Tester
+        if Tester.request_process_shutdown():
+            return
+    except Exception:
+        pass
+    os._exit(exit_code)
 
 
 def _port() -> int:
@@ -210,19 +233,47 @@ def _open_folder(path: Path):
     os.startfile(str(path))  # noqa: S606 - Windows only, opens Explorer
 
 
-def run_window(entry: Path, name: str, url: str, data_dir: Path, log_path: Path):
+def _find_window_icon(entry: Path) -> Path | None:
+    """Locate app.ico next to the installed launcher or fall back to the default tester icon."""
+    candidates = []
+    app_dir = os.environ.get("TESTER_APP_DIR")
+    if app_dir:
+        candidates.append(Path(app_dir).parent / "app.ico")
+    candidates.append(entry.resolve().parent.parent / "app.ico")
+    candidates.append(Path(__file__).resolve().parent / "Assets" / "app.ico")
+    return next((p for p in candidates if p.is_file()), None)
+
+
+def _apply_window_icon(root, entry: Path) -> None:
+    ico = _find_window_icon(entry)
+    if ico is not None:
+        try:
+            root.iconbitmap(default=str(ico))
+        except Exception:
+            pass
+
+
+def run_window(entry: Path, name: str, url: str, data_dir: Path, log_path: Path,
+               on_close=None):
     import tkinter as tk
     from tkinter import messagebox, ttk
 
     tester = TesterThread(entry)
     tester.start()
 
+    initial_version = _read_entry_version(entry)
+
+    def _format_title(ver: str) -> str:
+        return f"{name} v{ver}" if ver else name
+
     root = tk.Tk()
-    root.title(name)
+    root.title(_format_title(initial_version))
     root.resizable(False, False)
+    _apply_window_icon(root, entry)
     frame = ttk.Frame(root, padding=20)
     frame.pack()
-    ttk.Label(frame, text=name, font=("Segoe UI", 12, "bold")).pack(anchor="w")
+    header_var = tk.StringVar(value=_format_title(initial_version))
+    ttk.Label(frame, textvariable=header_var, font=("Segoe UI", 12, "bold")).pack(anchor="w")
     ttk.Label(frame, text=url, foreground="#6366f1").pack(anchor="w", pady=(2, 12))
     status = tk.StringVar(value="Starting…")
     status_label = ttk.Label(frame, textvariable=status, wraplength=360, justify="left")
@@ -242,6 +293,8 @@ def run_window(entry: Path, name: str, url: str, data_dir: Path, log_path: Path)
     timers = {"after_id": None, "probe_timer": None}
 
     def exit_app():
+        if closing.is_set():
+            return
         if state["running"]:
             if not messagebox.askokcancel(
                 f"Exit {name}",
@@ -250,6 +303,8 @@ def run_window(entry: Path, name: str, url: str, data_dir: Path, log_path: Path)
             ):
                 return
         closing.set()
+        if on_close is not None:
+            on_close()
         if timers["after_id"] is not None:
             try:
                 root.after_cancel(timers["after_id"])
@@ -259,7 +314,14 @@ def run_window(entry: Path, name: str, url: str, data_dir: Path, log_path: Path)
         if timers["probe_timer"] is not None:
             timers["probe_timer"].cancel()
             timers["probe_timer"] = None
-        root.destroy()
+        try:
+            root.quit()
+        except tk.TclError:
+            pass
+        try:
+            root.destroy()
+        except tk.TclError:
+            pass
 
     ttk.Button(frame, text="Exit", command=exit_app).pack(fill="x", pady=3)
     ttk.Label(frame, text=f"Log: {log_path}", foreground="#94a3b8", wraplength=360).pack(anchor="w", pady=(12, 0))
@@ -298,6 +360,12 @@ def run_window(entry: Path, name: str, url: str, data_dir: Path, log_path: Path)
     def update(code, body):
         if closing.is_set():
             return
+        ver = str(body.get("version") or "").strip()
+        if ver:
+            title = _format_title(ver)
+            if header_var.get() != title:
+                header_var.set(title)
+                root.title(title)
         text, level = describe(tester.is_alive(), tester.error, code, body)
         status.set(text)
         status_label.configure(foreground=colors[level])
@@ -373,22 +441,56 @@ def main(entry, name: str, app_id: str, argv=None) -> int:
         webbrowser.open(url)
         return 0
     exit_code = 0
+    watchdog: dict[str, threading.Timer | None] = {"timer": None}
+
+    def arm_hard_exit(code: int = 0, delay_s: float = 1.5) -> None:
+        # Failsafe: if root.mainloop() or cleanup stalls on Windows/pythonw,
+        # force-terminate the process anyway after removing the PID/lock files.
+        if watchdog["timer"] is not None:
+            return
+        def _force_exit():
+            _remove_pid(pid_path)
+            try:
+                lock.close()
+            except Exception:
+                pass
+            os._exit(code)
+        t = threading.Timer(delay_s, _force_exit)
+        t.daemon = True
+        watchdog["timer"] = t
+        t.start()
+
     try:
         LOGGER.info(f"Starting {name} ({entry})")
-        run_window(entry, name, url, data_dir, log_path)
+        run_window(entry, name, url, data_dir, log_path, on_close=arm_hard_exit)
     except Exception:
         LOGGER.error("Desktop launcher failed", exc_info=True)
         exit_code = 1
     finally:
-        LOGGER.info(f"Exiting (code={exit_code})")
+        if watchdog["timer"] is not None:
+            watchdog["timer"].cancel()
+            watchdog["timer"] = None
+        try:
+            LOGGER.info(f"Exiting (code={exit_code})")
+        except Exception:
+            pass
         _remove_pid(pid_path)
-        lock.close()
-        logging.shutdown()
+        try:
+            lock.close()
+        except Exception:
+            pass
+        # Flush redirected log stream best-effort; avoid logging.shutdown()
+        # which acquires all handler locks and can deadlock with background
+        # Flask/Werkzeug/SocketIO threads under pythonw.exe.
         try:
             sys.stdout.flush()
             sys.stderr.flush()
         except Exception:
             pass
-        # Always terminate hard in finally so non-daemon Werkzeug/Flask-SocketIO
+        # Always terminate via the active Tester's shutdown path (same as WebUI Exit),
+        # falling back to os._exit(exit_code) so non-daemon Werkzeug/Flask-SocketIO
         # threads can never keep pythonw.exe alive as a zombie process.
-        os._exit(exit_code)
+        if exit_code == 0:
+            _shutdown_active_tester(exit_code)
+        else:
+            os._exit(exit_code)

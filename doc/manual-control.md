@@ -89,9 +89,18 @@ Whenever an admin saves **Station Settings** or retries initialization, the regi
 
 | Decorator | Purpose | UI Representation |
 |---|---|---|
-| `@manual_reading(label, *, unit="", group="", description="", order=0)` | Zero-argument live measurement or status getter. Errors are isolated per reading. | Metric card in **Live Readings** with manual Refresh and Auto-refresh switch. |
-| `@manual_action(label, *, group="", description="", confirm=None, danger=False, params_model=None, order=0)` | Invokable command. Parameters are validated with Pydantic and converted to JSON Schema. | Card in **Actions** with auto-generated JSONForms inputs, optional confirmation dialog, execution duration, and formatted return value. |
+| `@manual_reading(label, *, unit="", group="", description="", order=0, hidden=False)` | Zero-argument live measurement or status getter. Errors are isolated per reading. Set `hidden=True` to feed UI state/options without showing a telemetry chip. | Metric card in **Live Readings** with manual Refresh and Auto-refresh switch. |
+| `@manual_action(label, *, group="", description="", confirm=None, danger=False, params_model=None, order=0, ui=None)` | Invokable command. Parameters are validated with Pydantic and converted to JSON Schema. Optional `ui` dict enables `dual_buttons`, `toggle`, `dynamic_options`, and `file_fields` (editable path + Browse upload picker). | Card in **Actions** with auto-generated JSONForms inputs (or custom `ui` controls), optional confirmation dialog, execution duration, and formatted return value. |
 | `@manual_console(label="Raw Console", *, placeholder="...", description="")` | Interactive `(self, command: str)` handler. | Terminal-style **Raw Console** with command input and scrollable history. |
+
+### Instrument Display Panel & UI Hints
+
+- **7-segment instrument front panel (`ManualControl.display`)**: Set `display = {"type": "seven_segment", "brand": "...", "model": "...", "channels": [...], "indicators": [...], "embed_action": "..."}` on a `ManualControl` subclass to render a dark-bezel glowing 7-segment LED display with status LEDs and optional embedded setpoint + ON/OFF controls.
+- **Action UI hints (`ui={...}`)**:
+  - `mode: "dual_buttons"` — renders side-by-side colored buttons (e.g. green `ON` / red `OFF`) synced to `state_reading`, automatically greying out the currently active button.
+  - `mode: "toggle"` — renders a live Switch bound to `state_reading` so external state changes update dynamically.
+  - `dynamic_options` — populates dropdown `enum` choices from a live reading (e.g. available COM ports).
+  - `file_fields` — renders an editable path field paired with a **Browse** button that uploads the chosen file via `POST /api/controls/<id>/upload`.
 
 ### Parameter schemas
 
@@ -123,3 +132,4 @@ All endpoints return JSON and enforce the same authentication, role, and run-loc
 | `GET /api/controls/<id>/readings` | Read all telemetry values (optional `?names=a,b` filter). |
 | `POST /api/controls/<id>/actions/<action>` | Validate JSON body and invoke an action (`400` on validation error, `200` with `{success, result|error, duration_ms}`). |
 | `POST /api/controls/<id>/console` | Invoke the raw console with `{"command": "..."}`. |
+| `POST /api/controls/<id>/upload` | Upload a file (`multipart/form-data`, field `file`) for `file_fields` actions; returns `{success, path, filename, size}`. |

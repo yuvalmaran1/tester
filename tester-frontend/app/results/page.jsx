@@ -6,7 +6,7 @@ import * as React from "react";
 import TestRunRow from '../components/TestRunRow';
 import { useConnection } from '../contexts/ConnectionContext';
 
-const RESULTS = ['', 'PASS', 'FAIL', 'ERROR', 'SKIPPED', 'ABORTED'];
+const RESULTS = ['', 'PASS', 'INCOMPLETE', 'FAIL', 'ERROR', 'SKIPPED', 'ABORTED'];
 
 const FILTER_INPUT_SX = {
     background: 'var(--bg-base)',

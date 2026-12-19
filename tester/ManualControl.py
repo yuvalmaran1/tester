@@ -33,6 +33,7 @@ class ReadingMeta:
     group: str = ""
     description: str = ""
     order: int = 0
+    hidden: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -44,6 +45,7 @@ class ActionMeta:
     danger: bool = False
     params_model: type[BaseModel] | None = None
     order: int = 0
+    ui: dict[str, Any] | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -60,6 +62,7 @@ def manual_reading(
     group: str = "",
     description: str = "",
     order: int = 0,
+    hidden: bool = False,
 ) -> Callable:
     """Mark a zero-argument method as a live telemetry/status reading."""
     def decorator(fn: Callable) -> Callable:
@@ -69,6 +72,7 @@ def manual_reading(
             group=group,
             description=description or _first_doc_line(fn),
             order=order,
+            hidden=hidden,
         )
         return fn
     return decorator
@@ -83,6 +87,7 @@ def manual_action(
     danger: bool = False,
     params_model: type[BaseModel] | None = None,
     order: int = 0,
+    ui: dict[str, Any] | None = None,
 ) -> Callable:
     """Mark a method as an invokable manual control action.
 
@@ -98,6 +103,7 @@ def manual_action(
             danger=danger,
             params_model=params_model,
             order=order,
+            ui=copy.deepcopy(ui) if ui is not None else None,
         )
         return fn
     return decorator
@@ -279,6 +285,7 @@ class ManualControl:
     icon: str = "tune"
     admin_only: bool = True
     poll_interval_s: float = 2.0
+    display: dict[str, Any] | None = None
 
     def __init__(
         self,
@@ -289,6 +296,7 @@ class ManualControl:
         icon: str | None = None,
         admin_only: bool | None = None,
         poll_interval_s: float | None = None,
+        display: dict[str, Any] | None = None,
     ) -> None:
         if id is not None:
             self.id = id
@@ -308,6 +316,8 @@ class ManualControl:
             self.admin_only = admin_only
         if poll_interval_s is not None:
             self.poll_interval_s = poll_interval_s
+        if display is not None:
+            self.display = copy.deepcopy(display)
 
         self._lock = threading.RLock()
         self._readings: dict[str, tuple[str, ReadingMeta]] = {}
@@ -366,13 +376,15 @@ class ManualControl:
 
         readings_desc = []
         for name, (_, meta) in self._readings.items():
-            _add_group(meta.group)
+            if not meta.hidden:
+                _add_group(meta.group)
             readings_desc.append({
                 "name": name,
                 "label": meta.label,
                 "unit": meta.unit,
                 "group": meta.group,
                 "description": meta.description,
+                "hidden": meta.hidden,
             })
 
         actions_desc = []
@@ -389,6 +401,7 @@ class ManualControl:
                 "has_params": model is not None,
                 "schema": schema,
                 "defaults": _model_defaults(model),
+                "ui": copy.deepcopy(meta.ui) if meta.ui is not None else None,
             })
 
         console_desc = None
@@ -412,6 +425,7 @@ class ManualControl:
             "readings": readings_desc,
             "actions": actions_desc,
             "console": console_desc,
+            "display": copy.deepcopy(self.display) if self.display is not None else None,
         }
 
     def read_all(self, names: list[str] | None = None) -> dict[str, Any]:
