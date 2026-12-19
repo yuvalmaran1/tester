@@ -118,6 +118,8 @@ def test_report_css_braces_are_balanced_so_light_theme_variables_apply():
     for ch in css:
         depth += {"{": 1, "}": -1}.get(ch, 0)
         assert depth >= 0
+    assert depth == 0
+    assert ":root{" in css
 
 
 def test_pdf_cover_fits_on_page_one_and_results_start_on_page_two():
@@ -193,10 +195,10 @@ def test_pdf_cover_fits_on_page_one_and_results_start_on_page_two():
     assert Report._deduce_suite_result(["SKIPPED", "SKIPPED"]) == "SKIPPED"
 
     try:
-        import fitz  # optional locally; installed in CI
+        import pymupdf  # optional locally; installed in CI
     except ImportError:
         return
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     try:
         assert len(doc) == 2
         page1_text = doc[0].get_text()
@@ -208,5 +210,3 @@ def test_pdf_cover_fits_on_page_one_and_results_start_on_page_two():
         assert "Detailed Test Results" in page2_text
     finally:
         doc.close()
-    assert depth == 0
-    assert ":root{" in css
