@@ -43,6 +43,18 @@ DEFAULT_EXCLUDE = [
 ]
 
 
+class ToolAsset(BaseModel):
+    """External binary or zip archive bundled into ``{app}\\tools`` and added to PATH."""
+    model_config = ConfigDict(extra='forbid')
+
+    name: str = Field(description="Human-readable tool name (used for caching and logs)")
+    url: str = Field(description="HTTPS URL to a .zip archive or standalone executable")
+    extract: List[str] = Field(
+        default_factory=lambda: ["*.exe"],
+        description="Glob patterns of files to extract from a .zip archive into {app}\\tools",
+    )
+
+
 class InstallerConfig(BaseModel):
     """Contents of ``installer.json`` (JSON5). Paths are relative to the file's folder."""
     model_config = ConfigDict(extra='forbid')
@@ -58,11 +70,13 @@ class InstallerConfig(BaseModel):
     exclude: List[str] = Field(default_factory=list, description="Extra glob patterns to leave out")
     data_files: List[str] = Field(default_factory=list,
                                   description="Files copied to the data folder on first install only (e.g. a default station.json)")
+    tools: List[ToolAsset] = Field(default_factory=list,
+                                   description="External CLI tools downloaded and bundled into {app}\\tools (added to PATH)")
     port: int = Field(5050, ge=1, le=65535, description="Web UI port (sets TESTER_PORT)")
     network: Literal["local", "lan"] = Field(
         "local", description="'local': only this PC can reach the tester (127.0.0.1, no firewall rule); "
                              "'lan': other machines can reach the UI/REST API (0.0.0.0 + firewall rule)")
-    icon: Optional[str] = Field(None, description=".ico file for the installer and shortcuts")
+    icon: Optional[str] = Field(None, description=".ico or .png file for the installer, shortcuts, and desktop window (defaults to tester icon)")
     python_version: Optional[str] = Field(None, description="Embedded CPython version; defaults to the build Python's version")
     manual: Optional[ManualConfig] = Field(None, description="Generate a PDF user manual (see tester.manual)")
 
@@ -158,6 +172,7 @@ def render_iss(cfg: InstallerConfig, version: str, stage: Path, output: Path,
               # Remove the previous version's bundle so no stale modules survive an upgrade
               'Type: filesandordirs; Name: "{app}\\python"',
               'Type: filesandordirs; Name: "{app}\\app"',
+              'Type: filesandordirs; Name: "{app}\\tools"',
               "",
               "[Files]",
               f'Source: "{stage}\\files\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs']
@@ -230,6 +245,41 @@ def bundle_tkinter(python_dir: Path, host_prefix: Path = Path(sys.base_prefix)):
                     ignore=shutil.ignore_patterns("*.lib", "*.sh", "nmake"))
 
 
+def bundle_tools(tools: List[ToolAsset], tools_dir: Path, cache: Path) -> List[Path]:
+    """Download and stage external CLI tools into ``tools_dir``."""
+    if not tools:
+        return []
+    tools_dir.mkdir(parents=True, exist_ok=True)
+    staged: List[Path] = []
+    for tool in tools:
+        url_name = Path(tool.url.split("?", 1)[0]).name or f"{tool.name}.bin"
+        archive_path = _download(tool.url, cache / "tools" / f"{tool.name}-{url_name}")
+        if archive_path.suffix.lower() == ".zip":
+            matched = 0
+            with zipfile.ZipFile(archive_path) as z:
+                for member in z.infolist():
+                    if member.is_dir():
+                        continue
+                    rel = member.filename.replace("\\", "/")
+                    if _matches(rel, tool.extract) or _matches(Path(rel).name, tool.extract):
+                        dest = tools_dir / Path(rel).name
+                        with z.open(member) as src, open(dest, "wb") as out:
+                            shutil.copyfileobj(src, out)
+                        staged.append(dest)
+                        matched += 1
+            if matched == 0:
+                raise RuntimeError(
+                    f"Tool '{tool.name}' archive ({archive_path.name}) matched no files for {tool.extract}"
+                )
+            _log(f"Bundled tool '{tool.name}': {matched} file(s) -> {tools_dir}")
+        else:
+            dest = tools_dir / url_name
+            shutil.copy2(archive_path, dest)
+            staged.append(dest)
+            _log(f"Bundled tool '{tool.name}': {dest.name} -> {tools_dir}")
+    return staged
+
+
 def build_manual_for(cfg: InstallerConfig, project: Path, output: Path, version: str) -> Path:
     """Generate the user manual described by ``cfg.manual``."""
     _log(f"Generating user manual {output.name}")
@@ -242,6 +292,30 @@ def _run(cmd, **kw):
     _log(" ".join(str(c) for c in cmd))
     kw.setdefault('check', True)
     return subprocess.run([str(c) for c in cmd], **kw)
+
+
+DEFAULT_ICON = Path(__file__).resolve().parent.parent / "Assets" / "app.ico"
+
+
+def resolve_icon(cfg: InstallerConfig, project: Path, stage: Path) -> Optional[Path]:
+    """Return a .ico path for the installer/shortcuts, converting PNGs or falling back to default."""
+    if cfg.icon:
+        src = (project / cfg.icon).resolve()
+        if not src.is_file():
+            raise FileNotFoundError(f"icon file not found: {src}")
+        if src.suffix.lower() == ".ico":
+            return src
+        from PIL import Image
+        stage.mkdir(parents=True, exist_ok=True)
+        dest = stage / "app.ico"
+        with Image.open(src) as img:
+            img.convert("RGBA").save(
+                dest,
+                format="ICO",
+                sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+            )
+        return dest
+    return DEFAULT_ICON if DEFAULT_ICON.is_file() else None
 
 
 def build(config_path, output_dir="dist", version=None, cache_dir=None, python_zip=None,
@@ -287,6 +361,8 @@ def build(config_path, output_dir="dist", version=None, cache_dir=None, python_z
     if cfg.requirements:
         _run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--no-warn-script-location",
               "--target", site_packages, "-r", project / cfg.requirements], cwd=project)
+    if cfg.tools:
+        bundle_tools(cfg.tools, files_dir / "tools", cache)
 
     # 3. Tester files, default data files and launcher
     for rel in collect_files(project, cfg, skip=[output, config_path]):
@@ -331,7 +407,7 @@ def build(config_path, output_dir="dist", version=None, cache_dir=None, python_z
     shutil.rmtree(smoke_data, ignore_errors=True)
 
     # 5. Inno Setup script
-    icon = (project / cfg.icon).resolve() if cfg.icon else None
+    icon = resolve_icon(cfg, project, stage)
     iss = stage / f"{cfg.app_id}.iss"
     iss.write_text(render_iss(cfg, version, stage, output, icon, data_dir.exists()), encoding="utf-8-sig")
     _log(f"Staged files in {stage}")

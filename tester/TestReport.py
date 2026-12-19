@@ -27,7 +27,7 @@ from reportlab.graphics.shapes import Drawing, Circle, Line, Polygon, PolyLine, 
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas as pdfcanvas
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image, PageBreak
 
 
 class TestReport:
@@ -79,8 +79,9 @@ class TestReport:
     RESULT_COLORS = {
         'PASS':     {'color': '#10b981', 'bg': 'rgba(16,185,129,0.15)',   'border': 'rgba(16,185,129,0.3)'},
         'FAIL':     {'color': '#ef4444', 'bg': 'rgba(239,68,68,0.15)',    'border': 'rgba(239,68,68,0.3)'},
-        'ERROR':    {'color': '#f59e0b', 'bg': 'rgba(245,158,11,0.15)',   'border': 'rgba(245,158,11,0.3)'},
-        'INFOONLY': {'color': '#60a5fa', 'bg': 'rgba(96,165,250,0.15)',   'border': 'rgba(96,165,250,0.3)'},
+        'ERROR':      {'color': '#f59e0b', 'bg': 'rgba(245,158,11,0.15)',   'border': 'rgba(245,158,11,0.3)'},
+        'INCOMPLETE': {'color': '#f97316', 'bg': 'rgba(249,115,22,0.15)',   'border': 'rgba(249,115,22,0.3)'},
+        'INFOONLY':   {'color': '#60a5fa', 'bg': 'rgba(96,165,250,0.15)',   'border': 'rgba(96,165,250,0.3)'},
         'SKIPPED':  {'color': '#64748b', 'bg': 'rgba(100,116,139,0.15)', 'border': 'rgba(100,116,139,0.3)'},
         'ABORTED':  {'color': '#a78bfa', 'bg': 'rgba(167,139,250,0.15)', 'border': 'rgba(167,139,250,0.3)'},
         'UNKNOWN':  {'color': '#64748b', 'bg': 'rgba(100,116,139,0.15)', 'border': 'rgba(100,116,139,0.3)'},
@@ -206,24 +207,46 @@ class TestReport:
         sec_cls = info['security_classification']
         corp_cls = info['corporate_classification']
         has_classification = bool(sec_cls or corp_cls)
+        styles = getSampleStyleSheet()
+        content_width = 186 * mm
+        half_width = 91 * mm
+        col_gap = 4 * mm
+        footer_style = ParagraphStyle(
+            "ReportFooter",
+            parent=styles["BodyText"],
+            fontName=self.PDF_FONT,
+            fontSize=6.2,
+            leading=7.4,
+            textColor=colors.HexColor("#64748b"),
+            alignment=TA_LEFT,
+        )
+        footer_para = None
+        footer_h = 0.0
+        if report_footer:
+            footer_para = Paragraph(escape(self._pdf_safe_text(report_footer)), footer_style)
+            _, footer_h = footer_para.wrap(content_width, 40 * mm)
+        footer_bottom = 3.5 * mm
+        footer_meta_y = (footer_bottom + footer_h + 2.0 * mm) if footer_para is not None else 5.5 * mm
+        footer_line_y = (footer_meta_y + 3.4 * mm) if footer_para is not None else 9.0 * mm
+        bottom_margin = (footer_line_y + 3.0 * mm) if footer_para is not None else 14 * mm
+
         output = io.BytesIO()
         document = SimpleDocTemplate(
             output,
-            pagesize=landscape(A4),
+            pagesize=A4,
             rightMargin=12 * mm,
             leftMargin=12 * mm,
-            topMargin=(27 * mm if has_classification else 24 * mm),
-            bottomMargin=(24 * mm if report_footer else 14 * mm),
+            topMargin=(28 * mm if has_classification else 25 * mm),
+            bottomMargin=bottom_margin,
             title=f"Test Report - {self.run.tester}",
             author=info['company_name'] or "Tester",
         )
-        styles = getSampleStyleSheet()
         title_style = ParagraphStyle(
             "ReportTitle",
             parent=styles["Title"],
             fontName=self.PDF_FONT_BOLD,
-            fontSize=16.5,
-            leading=20,
+            fontSize=15,
+            leading=18,
             alignment=TA_LEFT,
             textColor=colors.HexColor("#111827"),
             spaceAfter=1 * mm,
@@ -232,16 +255,30 @@ class TestReport:
             "ReportBody",
             parent=styles["BodyText"],
             fontName=self.PDF_FONT,
-            fontSize=9,
-            leading=11,
+            fontSize=8.0,
+            leading=9.8,
             textColor=colors.HexColor("#334155"),
+        )
+        compact_value_style = ParagraphStyle(
+            "ReportCompactValue",
+            parent=body_style,
+            fontSize=7.4,
+            leading=9.0,
+            textColor=colors.HexColor("#1e293b"),
+        )
+        hash_value_style = ParagraphStyle(
+            "ReportHashValue",
+            parent=compact_value_style,
+            fontSize=6.6,
+            leading=8.2,
+            textColor=colors.HexColor("#475569"),
         )
         label_style = ParagraphStyle(
             "ReportLabel",
             parent=body_style,
             fontName=self.PDF_FONT_BOLD,
-            fontSize=8.25,
-            leading=10,
+            fontSize=7.0,
+            leading=8.6,
             textColor=colors.HexColor("#64748b"),
             uppercase=True,
         )
@@ -249,8 +286,8 @@ class TestReport:
             "TableHeader",
             parent=body_style,
             fontName=self.PDF_FONT_BOLD,
-            fontSize=8.25,
-            leading=10,
+            fontSize=8.0,
+            leading=9.8,
             textColor=colors.white,
             alignment=TA_CENTER,
         )
@@ -258,25 +295,19 @@ class TestReport:
             "ReportHeading",
             parent=styles["Heading2"],
             fontName=self.PDF_FONT_BOLD,
-            fontSize=8.6,
-            leading=10.5,
+            fontSize=8.0,
+            leading=9.8,
             textColor=colors.HexColor("#4f46e5"),
-            spaceBefore=4 * mm,
+            spaceBefore=1 * mm,
+            spaceAfter=1 * mm,
+        )
+        section_heading_style = ParagraphStyle(
+            "ReportSectionHeading",
+            parent=heading_style,
+            fontSize=9.0,
+            leading=11,
+            spaceBefore=0,
             spaceAfter=2 * mm,
-        )
-        subtitle_style = ParagraphStyle(
-            "ReportSubtitle",
-            parent=body_style,
-            fontSize=9.75,
-            textColor=colors.HexColor("#64748b"),
-        )
-        header_meta_style = ParagraphStyle(
-            "HeaderMeta",
-            parent=body_style,
-            alignment=TA_RIGHT,
-            fontSize=9,
-            leading=12,
-            textColor=colors.HexColor("#64748b"),
         )
 
         def paragraph(value, style=body_style):
@@ -287,14 +318,14 @@ class TestReport:
                 f"ResultBadge{result_name}",
                 parent=label_style,
                 fontName=self.PDF_FONT_BOLD,
-                fontSize=8.25,
-                leading=10,
+                fontSize=7.8,
+                leading=9.5,
                 alignment=TA_CENTER,
                 textColor=colors.HexColor(self._pdf_result_color(result_name)),
             )
             return Table(
                 [[paragraph(result_name, badge_style)]],
-                colWidths=[16 * mm],
+                colWidths=[18 * mm],
                 style=TableStyle([
                     ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor(self._pdf_result_background(result_name))),
                     ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor(self._pdf_result_color(result_name))),
@@ -305,42 +336,93 @@ class TestReport:
                 ]),
             )
 
-        def info_panel(title, rows, side_content=None):
-            info_rows = []
-            for label, value in rows:
-                info_rows.append([paragraph(label.upper(), label_style), paragraph(value)])
+        def _value_paragraph(label, value):
+            text = str(value) if value is not None else ""
+            if "hash" in label.lower() and len(text) > 24:
+                return paragraph(text, hash_value_style)
+            return paragraph(text, compact_value_style)
 
-            if side_content:
-                info_widths = [25 * mm, 50 * mm]
+        def info_panel(title, rows, side_content=None, panel_width=content_width, columns=1):
+            inner_width = panel_width - 7 * mm
+            if columns == 2 and not side_content:
+                mid = (len(rows) + 1) // 2
+                left_rows = rows[:mid]
+                right_rows = rows[mid:]
+                grid_rows = []
+                for idx in range(mid):
+                    ll, lv = left_rows[idx]
+                    if idx < len(right_rows):
+                        rl, rv = right_rows[idx]
+                        r_cells = [paragraph(rl.upper(), label_style), _value_paragraph(rl, rv)]
+                    else:
+                        r_cells = ["", ""]
+                    grid_rows.append([
+                        paragraph(ll.upper(), label_style),
+                        _value_paragraph(ll, lv),
+                        "",
+                        r_cells[0],
+                        r_cells[1],
+                    ])
+                col_w = (inner_width - 4 * mm) / 2.0
+                lbl_w = 27 * mm
+                val_w = col_w - lbl_w
+                body = Table(
+                    grid_rows,
+                    colWidths=[lbl_w, val_w, 4 * mm, lbl_w, val_w],
+                    style=TableStyle([
+                        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 1 * mm),
+                        ("TOPPADDING", (0, 0), (-1, -1), 0.7 * mm),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 0.7 * mm),
+                        ("LINEBELOW", (0, 0), (1, -1), 0.25, colors.HexColor("#e2e8f0")),
+                        ("LINEBELOW", (3, 0), (4, -1), 0.25, colors.HexColor("#e2e8f0")),
+                    ]),
+                )
             else:
-                info_widths = [34 * mm, 83 * mm]
-            info_table = Table(info_rows, colWidths=info_widths, style=TableStyle([
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                ("TOPPADDING", (0, 0), (-1, -1), 0.8 * mm),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 0.8 * mm),
-                ("LINEBELOW", (0, 0), (-1, -1), 0.25, colors.HexColor("#e2e8f0")),
-            ]))
-            if side_content:
-                body = Table([[info_table, side_content]], colWidths=[77 * mm, 40 * mm], style=TableStyle([
-                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                    ("ALIGN", (1, 0), (1, 0), "CENTER"),
+                info_rows = [
+                    [paragraph(label.upper(), label_style), _value_paragraph(label, value)]
+                    for label, value in rows
+                ]
+                if side_content:
+                    img_col = 38 * mm
+                    text_col = inner_width - img_col - 2 * mm
+                    info_widths = [29 * mm, text_col - 29 * mm]
+                else:
+                    info_widths = [32 * mm, inner_width - 32 * mm]
+                info_table = Table(info_rows, colWidths=info_widths, style=TableStyle([
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
                     ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                    ("TOPPADDING", (0, 0), (-1, -1), 0),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 1 * mm),
+                    ("TOPPADDING", (0, 0), (-1, -1), 0.7 * mm),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 0.7 * mm),
+                    ("LINEBELOW", (0, 0), (-1, -1), 0.25, colors.HexColor("#e2e8f0")),
                 ]))
-            else:
-                body = info_table
+                if side_content:
+                    body = Table(
+                        [[info_table, side_content]],
+                        colWidths=[inner_width - 38 * mm, 38 * mm],
+                        style=TableStyle([
+                            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                            ("ALIGN", (1, 0), (1, 0), "CENTER"),
+                            ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                            ("TOPPADDING", (0, 0), (-1, -1), 0),
+                            ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+                        ]),
+                    )
+                else:
+                    body = info_table
             panel_rows = [[paragraph(title.upper(), heading_style)], [body]]
-            return Table(panel_rows, colWidths=[121 * mm], style=TableStyle([
+            return Table(panel_rows, colWidths=[panel_width], style=TableStyle([
                 ("BACKGROUND", (0, 0), (-1, -1), colors.white),
                 ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#dbe3ef")),
-                ("LEFTPADDING", (0, 0), (-1, -1), 4 * mm),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 4 * mm),
-                ("TOPPADDING", (0, 0), (-1, -1), 1 * mm),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 1 * mm),
+                ("LEFTPADDING", (0, 0), (-1, -1), 3.5 * mm),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 3.5 * mm),
+                ("TOPPADDING", (0, 0), (-1, 0), 1.4 * mm),
+                ("BOTTOMPADDING", (0, 0), (-1, 0), 0.5 * mm),
+                ("TOPPADDING", (0, 1), (-1, 1), 0.5 * mm),
+                ("BOTTOMPADDING", (0, 1), (-1, 1), 1.8 * mm),
             ]))
 
         duration = self._format_duration(self.run.start_date, self.run.end_date)
@@ -375,27 +457,34 @@ class TestReport:
             (duration, "DURATION", "#0891b2"),
         ]
         stat_cells = []
+        stat_card_w = (content_width - 5 * 1.5 * mm) / 6.0
         for value, label, color in stat_items:
             value_style = ParagraphStyle(
                 f"StatValue{label}", parent=title_style, alignment=TA_CENTER,
-                fontSize=19.5, leading=22, textColor=colors.HexColor(color),
+                fontSize=12.5, leading=14.5, spaceAfter=0, textColor=colors.HexColor(color),
             )
             stat_cells.append(Table(
                 [[paragraph(value, value_style)], [paragraph(label, ParagraphStyle(
-                    f"StatLabel{label}", parent=label_style, alignment=TA_CENTER,
+                    f"StatLabel{label}", parent=label_style, alignment=TA_CENTER, fontSize=5.8, leading=7.2,
                 ))]],
-                colWidths=[39.5 * mm],
+                colWidths=[stat_card_w],
                 style=TableStyle([
                     ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f8fafc")),
                     ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#dbe3ef")),
-                    ("TOPPADDING", (0, 0), (-1, 0), 3 * mm),
-                    ("BOTTOMPADDING", (0, 1), (-1, 1), 2.5 * mm),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 1 * mm),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 1 * mm),
+                    ("TOPPADDING", (0, 0), (-1, 0), 1.8 * mm),
+                    ("BOTTOMPADDING", (0, 0), (-1, 0), 0.4 * mm),
+                    ("TOPPADDING", (0, 1), (-1, 1), 0.2 * mm),
+                    ("BOTTOMPADDING", (0, 1), (-1, 1), 1.6 * mm),
                 ]),
             ))
-        stats = Table([stat_cells], colWidths=[41 * mm] * 6, style=TableStyle([
+        stats = Table([stat_cells], colWidths=[content_width / 6.0] * 6, style=TableStyle([
             ("VALIGN", (0, 0), (-1, -1), "TOP"),
             ("LEFTPADDING", (0, 0), (-1, -1), 0.75 * mm),
             ("RIGHTPADDING", (0, 0), (-1, -1), 0.75 * mm),
+            ("TOPPADDING", (0, 0), (-1, -1), 0),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
         ]))
 
         serial_number = getattr(self.run, "serial_number", "") or "-"
@@ -404,7 +493,7 @@ class TestReport:
         station_hash = getattr(self.run, "station_config_hash", "") or "-"
         started = self.run.start_date.strftime("%H:%M:%S  %d/%m/%Y") if self.run.start_date else "-"
         dut_image_path = self.run.dut_image if os.path.isfile(self.run.dut_image) else self.DUT_IMAGE_PATH
-        dut_image = self._pdf_image(dut_image_path, max_width=36 * mm, max_height=34 * mm)
+        dut_image = self._pdf_image(dut_image_path, max_width=36 * mm, max_height=28 * mm)
         dut_rows = [
             ("Name", self.run.dut),
             ("Description", self.run.dut_desc),
@@ -413,7 +502,7 @@ class TestReport:
         if info['dut_revision']:
             dut_rows.append(("Revision", info['dut_revision']))
         dut_rows.append(("Serial Number", serial_number))
-        dut_panel = info_panel("Device Under Test", dut_rows, side_content=dut_image)
+        dut_panel = info_panel("Device Under Test", dut_rows, side_content=dut_image, panel_width=content_width)
 
         program_rows = [
             ("Program", self.run.program),
@@ -422,30 +511,39 @@ class TestReport:
             ("Operator", operator),
         ]
         if info['config_name']:
-            program_rows.append(("Config Name", info['config_name']))
-        if info['config_part_number']:
-            program_rows.append(("Config P/N", info['config_part_number']))
-        if info['config_revision']:
-            program_rows.append(("Config Revision", info['config_revision']))
+            cfg_meta = info['config_name']
+            extras = [p for p in (info['config_part_number'], f"Rev {info['config_revision']}" if info['config_revision'] else "") if p]
+            if extras:
+                cfg_meta = f"{cfg_meta} ({', '.join(extras)})"
+            program_rows.append(("Configuration", cfg_meta))
+        elif info['config_part_number'] or info['config_revision']:
+            extras = [p for p in (info['config_part_number'], f"Rev {info['config_revision']}" if info['config_revision'] else "") if p]
+            program_rows.append(("Configuration", ", ".join(extras)))
         program_rows.extend([
             ("Config Hash", config_hash),
             ("Station Hash", station_hash),
         ])
-        program_panel = info_panel("Test Program", program_rows)
-        details = Table([[dut_panel, "", program_panel]], colWidths=[121 * mm, 4 * mm, 121 * mm],
-                        style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
+        program_panel = info_panel("Test Program", program_rows, panel_width=content_width)
 
         fw_ver = getattr(self.run, "framework_version", "") or "-"
-        station_panel = info_panel("Test Station", self._station_rows(self.run.tester_ver or "-", fw_ver))
+        station_panel = info_panel(
+            "Test Station",
+            self._station_rows(self.run.tester_ver or "-", fw_ver),
+            panel_width=content_width,
+            columns=2,
+        )
         abort_reason = getattr(self.run, "abort_reason", "")
-        stopped_panel = ""
+        stopped_panel = None
         if abort_reason:
-            stopped_panel = info_panel("Run Stopped", [
-                ("Reason", abort_reason),
-                ("Stopped By", getattr(self.run, "aborted_by", "") or "-"),
-            ])
-        station_row = Table([[station_panel, "", stopped_panel]], colWidths=[121 * mm, 4 * mm, 121 * mm],
-                            style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
+            stopped_panel = info_panel(
+                "Run Stopped",
+                [
+                    ("Reason", abort_reason),
+                    ("Stopped By", getattr(self.run, "aborted_by", "") or "-"),
+                ],
+                panel_width=content_width,
+                columns=2,
+            )
 
         story = []
 
@@ -455,10 +553,10 @@ class TestReport:
         if is_demo:
             banner_title = ParagraphStyle(
                 "DemoBannerTitle", parent=body_style, fontName=self.PDF_FONT_BOLD,
-                fontSize=10.5, leading=13, textColor=colors.HexColor("#991b1b"),
+                fontSize=8.8, leading=10.5, textColor=colors.HexColor("#991b1b"),
             )
             banner_body = ParagraphStyle(
-                "DemoBannerBody", parent=body_style, fontSize=8.75, leading=11.5,
+                "DemoBannerBody", parent=body_style, fontSize=7.6, leading=9.5,
                 textColor=colors.HexColor("#7f1d1d"),
             )
             banner = Table(
@@ -470,26 +568,26 @@ class TestReport:
                         banner_body,
                     ),
                 ]]],
-                colWidths=[246 * mm],
+                colWidths=[content_width],
                 style=TableStyle([
                     ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#fef2f2")),
-                    ("BOX", (0, 0), (-1, -1), 1.4, colors.HexColor("#dc2626")),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 4 * mm),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 4 * mm),
-                    ("TOPPADDING", (0, 0), (-1, -1), 3 * mm),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3 * mm),
+                    ("BOX", (0, 0), (-1, -1), 1.2, colors.HexColor("#dc2626")),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 3.5 * mm),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 3.5 * mm),
+                    ("TOPPADDING", (0, 0), (-1, -1), 1.8 * mm),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 1.8 * mm),
                 ]),
             )
-            story.extend([banner, Spacer(1, 4 * mm)])
+            story.extend([banner, Spacer(1, 2.5 * mm)])
         elif lock_status == "drifted":
             devs = lock_details.get("deviations") or []
             dev_text = "; ".join(str(d) for d in devs) if devs else "Configuration or files changed since lock"
             banner_title = ParagraphStyle(
                 "LockBannerRedTitle", parent=body_style, fontName=self.PDF_FONT_BOLD,
-                fontSize=10.5, leading=13, textColor=colors.HexColor("#991b1b"),
+                fontSize=8.8, leading=10.5, textColor=colors.HexColor("#991b1b"),
             )
             banner_body = ParagraphStyle(
-                "LockBannerRedBody", parent=body_style, fontSize=8.75, leading=11.5,
+                "LockBannerRedBody", parent=body_style, fontSize=7.6, leading=9.5,
                 textColor=colors.HexColor("#7f1d1d"),
             )
             banner = Table(
@@ -501,24 +599,24 @@ class TestReport:
                         banner_body,
                     ),
                 ]]],
-                colWidths=[246 * mm],
+                colWidths=[content_width],
                 style=TableStyle([
                     ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#fef2f2")),
-                    ("BOX", (0, 0), (-1, -1), 1.4, colors.HexColor("#dc2626")),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 4 * mm),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 4 * mm),
-                    ("TOPPADDING", (0, 0), (-1, -1), 3 * mm),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3 * mm),
+                    ("BOX", (0, 0), (-1, -1), 1.2, colors.HexColor("#dc2626")),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 3.5 * mm),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 3.5 * mm),
+                    ("TOPPADDING", (0, 0), (-1, -1), 1.8 * mm),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 1.8 * mm),
                 ]),
             )
-            story.extend([banner, Spacer(1, 4 * mm)])
+            story.extend([banner, Spacer(1, 2.5 * mm)])
         elif lock_status == "unlocked":
             banner_title = ParagraphStyle(
                 "LockBannerAmberTitle", parent=body_style, fontName=self.PDF_FONT_BOLD,
-                fontSize=10.5, leading=13, textColor=colors.HexColor("#92400e"),
+                fontSize=8.8, leading=10.5, textColor=colors.HexColor("#92400e"),
             )
             banner_body = ParagraphStyle(
-                "LockBannerAmberBody", parent=body_style, fontSize=8.75, leading=11.5,
+                "LockBannerAmberBody", parent=body_style, fontSize=7.6, leading=9.5,
                 textColor=colors.HexColor("#78350f"),
             )
             banner = Table(
@@ -530,20 +628,20 @@ class TestReport:
                         banner_body,
                     ),
                 ]]],
-                colWidths=[246 * mm],
+                colWidths=[content_width],
                 style=TableStyle([
                     ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#fffbeb")),
-                    ("BOX", (0, 0), (-1, -1), 1.2, colors.HexColor("#d97706")),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 4 * mm),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 4 * mm),
-                    ("TOPPADDING", (0, 0), (-1, -1), 3 * mm),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3 * mm),
+                    ("BOX", (0, 0), (-1, -1), 1.0, colors.HexColor("#d97706")),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 3.5 * mm),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 3.5 * mm),
+                    ("TOPPADDING", (0, 0), (-1, -1), 1.8 * mm),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 1.8 * mm),
                 ]),
             )
-            story.extend([banner, Spacer(1, 4 * mm)])
+            story.extend([banner, Spacer(1, 2.5 * mm)])
         elif lock_status == "locked":
             seal_style = ParagraphStyle(
-                "LockBannerGreen", parent=body_style, fontSize=8.5, leading=11,
+                "LockBannerGreen", parent=body_style, fontSize=7.8, leading=9.6,
                 textColor=colors.HexColor("#065f46"),
             )
             note = lock_details.get("note") or ""
@@ -555,54 +653,87 @@ class TestReport:
                     f"(manifest {escape(lock_details.get('manifest_hash') or '-')}){note_part}",
                     seal_style,
                 )]],
-                colWidths=[246 * mm],
+                colWidths=[content_width],
                 style=TableStyle([
                     ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#ecfdf5")),
                     ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#059669")),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 4 * mm),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 4 * mm),
-                    ("TOPPADDING", (0, 0), (-1, -1), 2 * mm),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 2 * mm),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 3.5 * mm),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 3.5 * mm),
+                    ("TOPPADDING", (0, 0), (-1, -1), 1.6 * mm),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 1.6 * mm),
                 ]),
             )
-            story.extend([seal, Spacer(1, 4 * mm)])
+            story.extend([seal, Spacer(1, 2.5 * mm)])
 
-        story.extend([stats, Spacer(1, 4 * mm), details,
-                      Spacer(1, 4 * mm), station_row])
+        story.extend([
+            stats, Spacer(1, 3.5 * mm),
+            dut_panel, Spacer(1, 3.5 * mm),
+            program_panel, Spacer(1, 3.5 * mm),
+            station_panel,
+        ])
 
+        if stopped_panel is not None:
+            story.extend([Spacer(1, 3 * mm), stopped_panel])
+
+        extra_panels = []
         if self.run.program_attr:
-            story.append(Paragraph("Program Attributes", heading_style))
-            attr_rows = [[paragraph("Attribute", table_header_style), paragraph("Value", table_header_style)]]
-            attr_rows.extend([paragraph(key), paragraph(value)] for key, value in self.run.program_attr.items())
-            attr_table = Table(attr_rows, colWidths=[60 * mm, 186 * mm], repeatRows=1)
-            attr_table.setStyle(self._pdf_table_style())
-            story.append(attr_table)
-
+            extra_panels.append((
+                "Program Attributes",
+                [(str(k), str(v)) for k, v in self.run.program_attr.items()],
+            ))
         metadata = self._public_metadata()
         if metadata:
-            story.append(Paragraph("Run Metadata", heading_style))
-            meta_rows = [[paragraph("Key", table_header_style), paragraph("Value", table_header_style)]]
-            meta_rows.extend([paragraph(key), paragraph(self._metadata_value_str(value))]
-                             for key, value in metadata.items())
-            meta_table = Table(meta_rows, colWidths=[60 * mm, 186 * mm], repeatRows=1)
-            meta_table.setStyle(self._pdf_table_style())
-            story.append(meta_table)
+            extra_panels.append((
+                "Run Metadata",
+                [(str(k), self._metadata_value_str(v)) for k, v in metadata.items()],
+            ))
+        for title_ex, rows_ex in extra_panels:
+            cols_ex = 2 if len(rows_ex) > 2 else 1
+            story.extend([
+                Spacer(1, 3 * mm),
+                info_panel(title_ex, rows_ex, panel_width=content_width, columns=cols_ex),
+            ])
 
-        story.append(Paragraph("Detailed Test Results", heading_style))
+        # Start Detailed Test Results cleanly on a new page, grouped by suite
+        story.append(PageBreak())
+        story.append(Paragraph("Detailed Test Results", section_heading_style))
+        suite_header_style = ParagraphStyle(
+            "SuiteGroupHeader",
+            parent=body_style,
+            fontName=self.PDF_FONT_BOLD,
+            fontSize=8.0,
+            leading=10.0,
+            textColor=colors.HexColor("#3730a3"),
+        )
+        suite_results_map = self._suite_results_map(
+            [r.to_dict() for r in self.run.test_results]
+        )
         result_rows = [[paragraph(value, table_header_style) for value in (
-            "Time", "Suite", "Name", "Min", "Value", "Max", "Unit", "Result", "Comment"
+            "Time", "Name", "Min", "Value", "Max", "Unit", "Result", "Comment"
         )]]
+        suite_row_indices = []
         result_row_indices = []
         plot_row_indices = []
+        current_suite = None
         for result in self.run.test_results:
             result_dict = result.to_dict()
+            suite_name = (result_dict.get("Suite") or "").strip()
+            if suite_name and suite_name != current_suite:
+                current_suite = suite_name
+                suite_eval = suite_results_map.get(suite_name, "")
+                suite_row_indices.append(len(result_rows))
+                result_rows.append([
+                    paragraph(suite_name, suite_header_style),
+                    "", "", "", "", "",
+                    result_badge(suite_eval) if suite_eval else "",
+                    "",
+                ])
             elapsed = ""
             if self.run.start_date and result.date:
                 elapsed = str(timedelta(seconds=max(0, int((result.date - self.run.start_date).total_seconds()))))
             result_row_indices.append(len(result_rows))
             result_rows.append([
                 paragraph(elapsed),
-                paragraph(result_dict["Suite"]),
                 paragraph(result_dict["Name"]),
                 paragraph(self._pdf_display_value(result_dict["Min"])),
                 paragraph(self._pdf_display_value(result_dict["Value"])),
@@ -614,15 +745,25 @@ class TestReport:
             if result.result_type == "numeric2d" and getattr(result, "plot_data", None):
                 plot_row_indices.append(len(result_rows))
                 result_rows.append([
-                    self._pdf_plot_drawing(result.plot_data, result.result.name),
-                    "", "", "", "", "", "", "", "",
+                    self._pdf_plot_drawing(result.plot_data, result.result.name, width=content_width, height=58 * mm),
+                    "", "", "", "", "", "", "",
                 ])
         result_table = Table(
             result_rows,
-            colWidths=[16 * mm, 27 * mm, 42 * mm, 18 * mm, 29 * mm, 18 * mm, 15 * mm, 21 * mm, 60 * mm],
+            colWidths=[14 * mm, 44 * mm, 15 * mm, 21 * mm, 15 * mm, 12 * mm, 19 * mm, 46 * mm],
             repeatRows=1,
         )
         result_style = self._pdf_table_style()
+        for row_index in suite_row_indices:
+            result_style.add("SPAN", (0, row_index), (5, row_index))
+            result_style.add("BACKGROUND", (0, row_index), (-1, row_index), colors.HexColor("#eef2ff"))
+            result_style.add("VALIGN", (0, row_index), (-1, row_index), "MIDDLE")
+            result_style.add("ALIGN", (6, row_index), (6, row_index), "CENTER")
+            result_style.add("LINEABOVE", (0, row_index), (-1, row_index), 0.6, colors.HexColor("#c7d2fe"))
+            result_style.add("LINEBELOW", (0, row_index), (-1, row_index), 0.6, colors.HexColor("#c7d2fe"))
+            result_style.add("TOPPADDING", (0, row_index), (-1, row_index), 1.4 * mm)
+            result_style.add("BOTTOMPADDING", (0, row_index), (-1, row_index), 1.4 * mm)
+            result_style.add("LEFTPADDING", (0, row_index), (0, row_index), 2.5 * mm)
         for row_index in result_row_indices:
             result_style.add("VALIGN", (0, row_index), (-1, row_index), "MIDDLE")
         for row_index in plot_row_indices:
@@ -635,18 +776,9 @@ class TestReport:
         result_table.setStyle(result_style)
         story.append(result_table)
 
-        footer_style = ParagraphStyle(
-            "ReportFooter",
-            parent=body_style,
-            fontSize=6.8,
-            leading=8.4,
-            textColor=colors.HexColor("#64748b"),
-            alignment=TA_LEFT,
-        )
-
         def add_page_chrome(canvas, doc):
             canvas.saveState()
-            page_w, page_h = landscape(A4)
+            page_w, page_h = A4
             content_w = page_w - doc.leftMargin - doc.rightMargin
 
             # Top classification header on every page (plain text, commercial + secrecy)
@@ -661,7 +793,7 @@ class TestReport:
                     if val
                 ]
                 canvas.setFillColor(colors.HexColor("#475569"))
-                canvas.setFont(self.PDF_FONT, 8.0)
+                canvas.setFont(self.PDF_FONT, 7.6)
                 canvas.drawCentredString(page_w / 2.0, page_h - 7.5 * mm, "   |   ".join(cls_parts))
                 header_top = page_h - 10.5 * mm
 
@@ -679,51 +811,47 @@ class TestReport:
                     height=logo_draw_h,
                     mask="auto",
                 )
-                text_x = doc.leftMargin + logo_draw_w + 4 * mm
+                text_x = doc.leftMargin + logo_draw_w + 3.5 * mm
 
             canvas.setFillColor(colors.HexColor("#111827"))
-            canvas.setFont(self.PDF_FONT_BOLD, 12.5)
+            canvas.setFont(self.PDF_FONT_BOLD, 11.5)
             canvas.drawString(text_x, header_top - 4.8 * mm, self._pdf_safe_text(self.run.tester))
             canvas.setFillColor(colors.HexColor("#64748b"))
-            canvas.setFont(self.PDF_FONT, 8.0)
+            canvas.setFont(self.PDF_FONT, 7.4)
             sub_line = f"{company_name}  |  {header_subtitle}" if company_name else header_subtitle
-            canvas.drawString(text_x, header_top - 9.0 * mm, self._pdf_safe_text(sub_line))
+            canvas.drawString(text_x, header_top - 8.8 * mm, self._pdf_safe_text(sub_line))
 
             right_x = page_w - doc.rightMargin
             dut_pn_sn = " / ".join(p for p in (self.run.dut_product_id, serial_number) if p and p != "-") or "-"
             canvas.setFillColor(colors.HexColor("#334155"))
-            canvas.setFont(self.PDF_FONT_BOLD, 7.8)
+            canvas.setFont(self.PDF_FONT_BOLD, 7.2)
             canvas.drawRightString(
                 right_x,
                 header_top - 4.2 * mm,
-                self._pdf_safe_text(f"RUN ID: {run_id_str}   |   STATION: {station_id_str}"),
+                self._pdf_safe_text(f"RUN ID: {run_id_str}  |  STATION: {station_id_str}"),
             )
             canvas.setFillColor(colors.HexColor("#64748b"))
-            canvas.setFont(self.PDF_FONT, 7.8)
+            canvas.setFont(self.PDF_FONT, 7.2)
             canvas.drawRightString(
                 right_x,
-                header_top - 8.6 * mm,
-                self._pdf_safe_text(f"DUT P/N & S/N: {dut_pn_sn}   |   {generated}"),
+                header_top - 8.4 * mm,
+                self._pdf_safe_text(f"DUT: {dut_pn_sn}  |  {generated}"),
             )
 
             canvas.setStrokeColor(colors.HexColor("#4f46e5"))
             canvas.setLineWidth(1.3)
             canvas.line(doc.leftMargin, header_line_y, right_x, header_line_y)
 
-            line_y = 20 * mm if report_footer else 9 * mm
             canvas.setStrokeColor(colors.HexColor("#dbe3ef"))
             canvas.setLineWidth(0.5)
-            canvas.line(doc.leftMargin, line_y, page_w - doc.rightMargin, line_y)
+            canvas.line(doc.leftMargin, footer_line_y, page_w - doc.rightMargin, footer_line_y)
             canvas.setFillColor(colors.HexColor("#64748b"))
-            canvas.setFont(self.PDF_FONT, 8.0)
+            canvas.setFont(self.PDF_FONT, 7.6)
             left_parts = [p for p in (company_name, self.run.tester, self.run.dut, serial_number) if p]
-            meta_y = (16.5 * mm) if report_footer else (5.5 * mm)
-            canvas.drawString(doc.leftMargin, meta_y, "  |  ".join(left_parts))
-            canvas.drawRightString(page_w - doc.rightMargin, meta_y, f"Page {doc.page}")
-            if report_footer:
-                fp = Paragraph(escape(self._pdf_safe_text(report_footer)), footer_style)
-                _, fh = fp.wrap(content_w, 13 * mm)
-                fp.drawOn(canvas, doc.leftMargin, max(3 * mm, 15 * mm - fh))
+            canvas.drawString(doc.leftMargin, footer_meta_y, "  |  ".join(left_parts))
+            canvas.drawRightString(page_w - doc.rightMargin, footer_meta_y, f"Page {doc.page}")
+            if footer_para is not None:
+                footer_para.drawOn(canvas, doc.leftMargin, footer_bottom)
 
             canvas.restoreState()
 
@@ -732,16 +860,16 @@ class TestReport:
         class _DemoOverlayCanvas(pdfcanvas.Canvas):
             def showPage(self):
                 if is_demo:
-                    page_w, page_h = landscape(A4)
+                    page_w, page_h = A4
                     self.saveState()
                     self.translate(page_w / 2.0, page_h / 2.0)
-                    self.rotate(30)
+                    self.rotate(35)
                     if hasattr(self, "setFillAlpha"):
                         self.setFillAlpha(0.18)
                     self.setFillColor(colors.HexColor("#dc2626"))
-                    self.setFont(font_bold, 88)
+                    self.setFont(font_bold, 72)
                     self.drawCentredString(0, 8 * mm, "DEMO")
-                    self.setFont(font_bold, 22)
+                    self.setFont(font_bold, 18)
                     self.drawCentredString(0, -10 * mm, "SIMULATED RUN — NOT FOR ACCEPTANCE")
                     self.restoreState()
                 super().showPage()
@@ -760,6 +888,7 @@ class TestReport:
             "PASS": "#059669",
             "FAIL": "#dc2626",
             "ERROR": "#d97706",
+            "INCOMPLETE": "#ea580c",
             "INFOONLY": "#2563eb",
             "SKIPPED": "#64748b",
             "ABORTED": "#7c3aed",
@@ -771,6 +900,7 @@ class TestReport:
             "PASS": "#ecfdf5",
             "FAIL": "#fef2f2",
             "ERROR": "#fffbeb",
+            "INCOMPLETE": "#fff7ed",
             "INFOONLY": "#eff6ff",
             "SKIPPED": "#f1f5f9",
             "ABORTED": "#f5f3ff",
@@ -1041,15 +1171,46 @@ class TestReport:
 
     # --------------------------------------------------------------- table HTML
 
+    @staticmethod
+    def _deduce_suite_result(results: list[str]) -> str:
+        """Deduce an aggregate result for a suite using the same precedence as TestRun."""
+        seen = {str(r).strip().upper() for r in results if r}
+        if not seen:
+            return ''
+        if 'ABORTED' in seen:
+            return 'ABORTED'
+        if 'FAIL' in seen:
+            return 'FAIL'
+        if 'ERROR' in seen:
+            return 'ERROR'
+        if 'PASS' in seen:
+            return 'PASS'
+        if seen == {'SKIPPED'}:
+            return 'SKIPPED'
+        if 'INFOONLY' in seen:
+            return 'INFOONLY'
+        return ''
+
+    @classmethod
+    def _suite_results_map(cls, rows: list[dict]) -> dict[str, str]:
+        grouped: dict[str, list[str]] = {}
+        for row in rows:
+            suite = str(row.get('Suite') or '').strip()
+            if suite:
+                grouped.setdefault(suite, []).append(row.get('Result', ''))
+        return {suite: cls._deduce_suite_result(vals) for suite, vals in grouped.items()}
+
     def _generate_table_html(self, tests_results, colormap=None, numeric2d_plots=None):
         if not tests_results:
             return '<p style="color:var(--muted);padding:1rem">No test results available</p>'
 
-        CENTER_COLS = {'Time', 'Suite', 'Min', 'Value', 'Max', 'Unit', 'Result'}
+        CENTER_COLS = {'Time', 'Min', 'Value', 'Max', 'Unit', 'Result'}
         MONO_COLS   = {'Time', 'Min', 'Value', 'Max'}
-        SKIP_COLS   = {'PlotData', 'ResultType', 'X_Unit'}
+        SKIP_COLS   = {'PlotData', 'ResultType', 'X_Unit', 'Suite'}
 
         columns = [c for c in tests_results[0].keys() if c not in SKIP_COLS]
+        suite_results_map = self._suite_results_map(tests_results)
+        result_col_idx = columns.index('Result') if 'Result' in columns else -1
 
         html = '<div class="table-wrapper"><table><thead><tr>'
         for col in columns:
@@ -1057,7 +1218,33 @@ class TestReport:
             html += f'<th{cls}>{col}</th>'
         html += '</tr></thead><tbody>'
 
+        current_suite = None
         for result in tests_results:
+            suite_name = str(result.get('Suite') or '').strip()
+            if suite_name and suite_name != current_suite:
+                current_suite = suite_name
+                suite_eval = suite_results_map.get(suite_name, '')
+                if result_col_idx >= 0 and suite_eval:
+                    p = self._get_result_palette(suite_eval)
+                    badge = (
+                        f'<span class="badge" style="color:{p["color"]};'
+                        f'background:{p["bg"]};border:1px solid {p["border"]}">'
+                        f'{suite_eval}</span>'
+                    )
+                    trailing = len(columns) - result_col_idx - 1
+                    trailing_td = f'<td colspan="{trailing}"></td>' if trailing > 0 else ''
+                    html += (
+                        f'<tr class="suite-group-row">'
+                        f'<td colspan="{result_col_idx}">{html_escape(suite_name)}</td>'
+                        f'<td class="text-center">{badge}</td>'
+                        f'{trailing_td}</tr>'
+                    )
+                else:
+                    html += (
+                        f'<tr class="suite-group-row">'
+                        f'<td colspan="{len(columns)}">{html_escape(suite_name)}</td>'
+                        f'</tr>'
+                    )
             is_numeric2d = result.get('ResultType') == 'numeric2d' and 'PlotData' in result
             html += '<tr>'
             for col in columns:
@@ -1437,6 +1624,10 @@ html[data-theme="dark"] .theme-toggle .icon-moon{display:none}
 @media print{.theme-toggle{display:none}}
 
 /* ── Company logo, classifications, footer ── */
+.suite-group-row td{background:var(--primary-hover);color:var(--primary-text);
+                    font-weight:700;font-size:.8rem;letter-spacing:.03em;
+                    padding:.45rem .85rem;border-top:1px solid var(--border);
+                    border-bottom:1px solid var(--border)}
 .company-logo{height:44px;width:auto;max-width:160px;object-fit:contain;display:block;flex-shrink:0}
 html[data-theme="dark"] .company-logo{background:rgba(255,255,255,0.95);padding:6px 10px;border-radius:8px}
 .company-name{font-size:.75rem;font-weight:700;text-transform:uppercase;

@@ -8,6 +8,7 @@ const RESULT_META = {
     PASS: { color: '#10b981', bg: 'rgba(16,185,129,0.12)', border: 'rgba(16,185,129,0.4)', label: 'PASS' },
     FAIL: { color: '#ef4444', bg: 'rgba(239,68,68,0.12)', border: 'rgba(239,68,68,0.4)', label: 'FAIL' },
     ERROR: { color: '#f59e0b', bg: 'rgba(245,158,11,0.12)', border: 'rgba(245,158,11,0.4)', label: 'ERROR' },
+    INCOMPLETE: { color: '#f97316', bg: 'rgba(249,115,22,0.12)', border: 'rgba(249,115,22,0.4)', label: 'INCOMPLETE' },
     INFOONLY: { color: '#60a5fa', bg: 'rgba(96,165,250,0.12)', border: 'rgba(96,165,250,0.4)', label: 'INFO' },
     SKIPPED: { color: 'var(--text-muted)', bg: 'rgba(100,116,139,0.1)', border: 'rgba(100,116,139,0.3)', label: 'SKIP' },
     ABORTED: { color: '#a78bfa', bg: 'rgba(167,139,250,0.12)', border: 'rgba(167,139,250,0.4)', label: 'ABORT' },
@@ -102,11 +103,6 @@ function TestResultRow({ row, active, testCases = [], onExecuteChange, disabled 
                 {/* Time */}
                 <TableCell sx={{ fontFamily: 'monospace', fontSize: '0.75rem', color: 'var(--text-muted)', width: 72 }}>
                     {_.get(row, 'Time', '—')}
-                </TableCell>
-
-                {/* Suite */}
-                <TableCell sx={{ fontSize: '0.8rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
-                    {_.get(row, 'Suite', '')}
                 </TableCell>
 
                 {/* Test name */}

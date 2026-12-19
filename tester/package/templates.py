@@ -8,7 +8,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 APP = ROOT / "app"
+TOOLS = ROOT / "tools"
 ENTRY = APP / {entry!r}
+
+if TOOLS.is_dir():
+    os.environ["PATH"] = str(TOOLS) + os.pathsep + os.environ.get("PATH", "")
 
 os.environ.setdefault("TESTER_APP_DIR", str(APP))
 os.environ.setdefault("TESTER_DATA_DIR",

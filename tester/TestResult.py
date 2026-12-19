@@ -9,6 +9,7 @@ class TestResult(ABC):
     class TestEval(Enum):
         def __str__(self):
             return self.name
+        INCOMPLETE = 4
         SKIPPED = 3
         INFOONLY = 2
         UNKNOWN = 1

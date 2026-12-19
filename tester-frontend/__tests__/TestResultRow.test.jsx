@@ -38,13 +38,8 @@ describe('badge label', () => {
 
 // ── Row data cells ────────────────────────────────────────────────────────────
 
-test('renders suite name', () => {
-    wrap(<TestResultRow row={{ Suite: 'Power Rails', Result: 'PASS' }} />);
-    expect(screen.getByText('Power Rails')).toBeInTheDocument();
-});
-
 test('renders test name', () => {
-    wrap(<TestResultRow row={{ Name: '3.3V Rail', Result: 'PASS' }} />);
+    wrap(<TestResultRow row={{ Suite: 'Power Rails', Name: '3.3V Rail', Result: 'PASS' }} />);
     expect(screen.getByText('3.3V Rail')).toBeInTheDocument();
 });
 

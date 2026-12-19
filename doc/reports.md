@@ -90,12 +90,11 @@ Key/value data recorded with `RunMetadata` (e.g. instrument serial numbers and c
 
 ### Detailed Test Results
 
-A table with one row per test case:
+Results are grouped under full-width **Suite** header rows, each displaying its deduced suite-level result badge aligned in the **Result** column:
 
 | Column | Description |
 |---|---|
 | **Time** | Elapsed time from run start |
-| **Suite** | Test suite name |
 | **Name** | Test case name |
 | **Min** | Lower tolerance bound (or expected value for string/bool) |
 | **Value** | Measured value |
@@ -125,10 +124,11 @@ Result colours are preserved in both formats:
 | Result | Colour |
 |---|---|
 | PASS | Green `#10b981` |
+| INCOMPLETE | Orange `#f97316` |
 | FAIL | Red `#ef4444` |
 | ERROR | Amber `#f59e0b` |
 | INFOONLY | Blue `#60a5fa` |
 | SKIPPED | Slate `#64748b` |
 | ABORTED | Purple `#a78bfa` |
 
-The HTML report is fully responsive and renders on mobile screens. The PDF uses landscape A4 pages for a readable complete result table.
+The HTML report is fully responsive and renders on mobile screens. The PDF uses **portrait A4** pages: all summary, DUT, program, station, classification, and traceability information fits neatly on Page 1, and **Detailed Test Results** start cleanly on Page 2 with dynamically sized legal footers so notice text never overlaps page numbers.

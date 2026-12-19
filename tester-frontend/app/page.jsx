@@ -4,8 +4,11 @@ import { JsonForms } from '@jsonforms/react';
 import CachedIcon from '@mui/icons-material/Cached';
 import CloseIcon from '@mui/icons-material/Close';
 import FormatListBulletedIcon from '@mui/icons-material/FormatListBulleted';
+import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
+import KeyboardArrowRightIcon from '@mui/icons-material/KeyboardArrowRight';
 import {
     Backdrop,
+    Checkbox,
     CircularProgress,
     Dialog,
     DialogContent,
@@ -22,6 +25,7 @@ import {
     TableContainer,
     TableHead,
     TableRow,
+    Tooltip,
 } from '@mui/material';
 import _ from 'lodash';
 import Image from 'next/image';
@@ -31,6 +35,27 @@ import TestDialog from './components/TestDialog';
 import TestResultRow from './components/TestResultRow';
 import { useConnection } from './contexts/ConnectionContext';
 import { SocketContext, socket } from './socket';
+
+const SUITE_RESULT_META = {
+    PASS: { color: '#10b981', bg: 'rgba(16,185,129,0.12)', border: 'rgba(16,185,129,0.4)', label: 'PASS' },
+    FAIL: { color: '#ef4444', bg: 'rgba(239,68,68,0.12)', border: 'rgba(239,68,68,0.4)', label: 'FAIL' },
+    ERROR: { color: '#f59e0b', bg: 'rgba(245,158,11,0.12)', border: 'rgba(245,158,11,0.4)', label: 'ERROR' },
+    INFOONLY: { color: '#60a5fa', bg: 'rgba(96,165,250,0.12)', border: 'rgba(96,165,250,0.4)', label: 'INFO' },
+    SKIPPED: { color: 'var(--text-muted)', bg: 'rgba(100,116,139,0.1)', border: 'rgba(100,116,139,0.3)', label: 'SKIP' },
+    ABORTED: { color: '#a78bfa', bg: 'rgba(167,139,250,0.12)', border: 'rgba(167,139,250,0.4)', label: 'ABORT' },
+};
+
+function deduceSuiteResult(rows) {
+    const seen = new Set(rows.map((r) => (r?.Result || '').trim().toUpperCase()).filter(Boolean));
+    if (seen.size === 0) return '';
+    if (seen.has('ABORTED')) return 'ABORTED';
+    if (seen.has('FAIL')) return 'FAIL';
+    if (seen.has('ERROR')) return 'ERROR';
+    if (seen.has('PASS')) return 'PASS';
+    if (seen.size === 1 && seen.has('SKIPPED')) return 'SKIPPED';
+    if (seen.has('INFOONLY')) return 'INFOONLY';
+    return '';
+}
 
 const STAT = ({ label, value, color }) => (
     <div className="flex flex-col items-center justify-center px-4 py-2 rounded-lg"
@@ -56,6 +81,11 @@ export default function Home() {
     const [log, setLog] = React.useState([]);
     const [showAttr, setShowAttr] = React.useState(true);
     const [serialNumber, setSerialNumber] = React.useState('');
+    const [collapsedSuites, setCollapsedSuites] = React.useState({});
+
+    const toggleSuiteCollapsed = React.useCallback((suiteName) => {
+        setCollapsedSuites((prev) => ({ ...prev, [suiteName]: !prev[suiteName] }));
+    }, []);
 
     const logRef = React.useRef([]);
     const showLogRef = React.useRef(false);
@@ -514,7 +544,6 @@ export default function Home() {
                                 <TableRow>
                                     <TableCell align="center" sx={{ width: 64 }}>Run</TableCell>
                                     <TableCell sx={{ width: 72 }}>Time</TableCell>
-                                    <TableCell>Suite</TableCell>
                                     <TableCell>Test Name</TableCell>
                                     <TableCell align="center" sx={{ width: 80 }}>Min</TableCell>
                                     <TableCell align="center" sx={{ width: 80 }}>Value</TableCell>
@@ -525,20 +554,130 @@ export default function Home() {
                                 </TableRow>
                             </TableHead>
                             <TableBody>
-                                {run.map((row, i) => {
+                                {(() => {
                                     const isAdmin = _.get(tester, 'operator.role') === 'admin';
-                                    return (
-                                        <TestResultRow
-                                            key={i}
-                                            row={row}
-                                            active={i === _.get(tester, 'active_test', -1)}
-                                            testCases={testCases}
-                                            onExecuteChange={handleTestExecuteChange}
-                                            disabled={running || !isAdmin}
-                                            disabledReason={running ? 'Cannot change while running' : 'Admin access required'}
-                                        />
-                                    );
-                                })}
+                                    const activeIdx = _.get(tester, 'active_test', -1);
+                                    const suiteCasesMap = {};
+                                    for (const tc of testCases) {
+                                        if (!tc?.suite) continue;
+                                        if (!suiteCasesMap[tc.suite]) suiteCasesMap[tc.suite] = [];
+                                        suiteCasesMap[tc.suite].push(tc);
+                                    }
+                                    const suiteRowsMap = {};
+                                    for (const r of run) {
+                                        const s = (_.get(r, 'Suite', '') || '').trim();
+                                        if (!s) continue;
+                                        if (!suiteRowsMap[s]) suiteRowsMap[s] = [];
+                                        suiteRowsMap[s].push(r);
+                                    }
+                                    return run.map((row, i) => {
+                                        const suiteName = (_.get(row, 'Suite', '') || '').trim();
+                                        const prevSuiteName = i > 0 ? (_.get(run[i - 1], 'Suite', '') || '').trim() : '';
+                                        const showSuiteHeader = Boolean(suiteName) && suiteName !== prevSuiteName;
+                                        const isCollapsed = Boolean(suiteName && collapsedSuites[suiteName]);
+                                        const suiteCases = suiteCasesMap[suiteName] || [];
+                                        const enabledCount = suiteCases.filter((tc) => tc.execute).length;
+                                        const allEnabled = suiteCases.length > 0 && enabledCount === suiteCases.length;
+                                        const someEnabled = enabledCount > 0 && enabledCount < suiteCases.length;
+                                        const suiteRows = suiteRowsMap[suiteName] || [];
+                                        const suiteResult = deduceSuiteResult(suiteRows);
+                                        const suiteMeta = suiteResult ? SUITE_RESULT_META[suiteResult] : null;
+                                        const failCount = suiteRows.filter((r) => r.Result === 'FAIL' || r.Result === 'ERROR').length;
+                                        const passCount = suiteRows.filter((r) => r.Result === 'PASS').length;
+                                        return (
+                                            <React.Fragment key={i}>
+                                                {showSuiteHeader && (
+                                                    <TableRow
+                                                        sx={{
+                                                            backgroundColor: 'rgba(99,102,241,0.08)',
+                                                            borderLeft: '3px solid #6366f1',
+                                                            '& td': {
+                                                                py: 0.45,
+                                                                borderTop: '1px solid var(--border)',
+                                                                borderBottom: '1px solid var(--border)',
+                                                            },
+                                                        }}
+                                                    >
+                                                        <TableCell align="center" sx={{ width: 64, opacity: (running || !isAdmin) ? 0.4 : 1 }}>
+                                                            {suiteCases.length > 0 ? (
+                                                                <Tooltip title={
+                                                                    running ? 'Cannot change while running' :
+                                                                        !isAdmin ? 'Admin access required' :
+                                                                            allEnabled ? 'Skip entire suite' : 'Enable entire suite'
+                                                                }>
+                                                                    <span>
+                                                                        <Checkbox
+                                                                            size="small"
+                                                                            checked={allEnabled}
+                                                                            indeterminate={someEnabled}
+                                                                            disabled={running || !isAdmin}
+                                                                            onChange={(e) => handleTestExecuteChange({
+                                                                                test_id: `${suiteName}_suite`,
+                                                                                type: 'suite',
+                                                                                suite: suiteName,
+                                                                                execute: e.target.checked,
+                                                                            })}
+                                                                        />
+                                                                    </span>
+                                                                </Tooltip>
+                                                            ) : null}
+                                                        </TableCell>
+                                                        <TableCell
+                                                            colSpan={6}
+                                                            onClick={() => toggleSuiteCollapsed(suiteName)}
+                                                            sx={{
+                                                                cursor: 'pointer',
+                                                                userSelect: 'none',
+                                                                fontWeight: 700,
+                                                                fontSize: '0.8rem',
+                                                                letterSpacing: '0.03em',
+                                                                color: '#818cf8',
+                                                            }}
+                                                        >
+                                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                                                {isCollapsed
+                                                                    ? <KeyboardArrowRightIcon fontSize="small" />
+                                                                    : <KeyboardArrowDownIcon fontSize="small" />}
+                                                                <span>{suiteName}</span>
+                                                                <span style={{ fontWeight: 500, fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                                                                    ({suiteRows.length})
+                                                                    {passCount > 0 ? ` · ${passCount} passed` : ''}
+                                                                    {failCount > 0 ? ` · ${failCount} failed` : ''}
+                                                                    {suiteCases.length > 0 && enabledCount === 0 ? ' · skipped' : ''}
+                                                                </span>
+                                                            </span>
+                                                        </TableCell>
+                                                        <TableCell align="center" sx={{ width: 96 }}>
+                                                            {suiteMeta && (
+                                                                <span className="badge" style={{
+                                                                    backgroundColor: suiteMeta.bg,
+                                                                    color: suiteMeta.color,
+                                                                    border: `1px solid ${suiteMeta.border}`,
+                                                                }}>
+                                                                    {suiteMeta.label}
+                                                                </span>
+                                                            )}
+                                                        </TableCell>
+                                                        <TableCell
+                                                            onClick={() => toggleSuiteCollapsed(suiteName)}
+                                                            sx={{ cursor: 'pointer' }}
+                                                        />
+                                                    </TableRow>
+                                                )}
+                                                {!isCollapsed && (
+                                                    <TestResultRow
+                                                        row={row}
+                                                        active={i === activeIdx}
+                                                        testCases={testCases}
+                                                        onExecuteChange={handleTestExecuteChange}
+                                                        disabled={running || !isAdmin}
+                                                        disabledReason={running ? 'Cannot change while running' : 'Admin access required'}
+                                                    />
+                                                )}
+                                            </React.Fragment>
+                                        );
+                                    });
+                                })()}
                             </TableBody>
                         </Table>
                     </TableContainer>

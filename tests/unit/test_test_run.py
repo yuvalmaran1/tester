@@ -128,6 +128,33 @@ def test_aggregate_empty_run_unknown():
     assert run.result == E.UNKNOWN
 
 
+def test_aggregate_pass_with_process_skipped_still_passes():
+    run = _make_run()
+    run.append_result(_make_result(E.PASS, name='t1'))
+    skipped = _make_result(E.SKIPPED, name='t2')
+    run.append_result(skipped)
+    run.evaluate()
+    assert run.result == E.PASS
+
+
+def test_aggregate_program_modified_gives_incomplete():
+    run = _make_run()
+    run.program_modified = True
+    run.append_result(_make_result(E.PASS, name='t1'))
+    run.evaluate()
+    assert run.result == E.INCOMPLETE
+
+
+def test_aggregate_fail_takes_priority_over_incomplete():
+    run = _make_run()
+    run.program_modified = True
+    run.append_result(_make_result(E.PASS, name='t1'))
+    run.append_result(_make_result(E.SKIPPED, name='t2'))
+    run.append_result(_make_result(E.FAIL, name='t3'))
+    run.evaluate()
+    assert run.result == E.FAIL
+
+
 # ── from_dict round-trip ─────────────────────────────────────────────────────
 
 def test_from_dict_reconstructs_fields():

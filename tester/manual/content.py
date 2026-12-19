@@ -9,7 +9,7 @@ paragraphs, ``-`` and ``1.`` lists, ``**bold**``, ``*italic*``, `` `code` ``,
 STARTING = """\
 # Starting the tester
 
-Start **%NAME%** from the Start menu (or the desktop shortcut). A small window opens; it runs the tester in the background and shows its status:
+Start **%NAME%** from the Start menu (or the desktop shortcut). A small window opens showing the tester name, version number, and status while the tester runs in the background:
 
 - **Starting...** - the tester is loading.
 - **Ready** - tests can be run.
@@ -21,7 +21,7 @@ The web interface opens in the browser automatically once the tester is up. Use 
 
 - **Open in browser** - open the interface again (%URL%).
 - **Open data folder** - open the folder with the station settings, database and log files.
-- **Exit** - stop the tester. You are warned if a test run is in progress.
+- **Exit** - cleanly stop the tester and close hardware connections (equivalent to **Exit Application** in the web sidebar). You are warned if a test run is in progress.
 
 > Closing the browser does not stop the tester. Starting the shortcut again while the tester is running only opens the browser.
 """
@@ -44,10 +44,10 @@ The **Dashboard** page is used to run tests.
 1. Select the **Device Under Test** and the **Test Program** at the top of the page.
 2. Scan or type the **Unit Serial Number** of the unit being tested (not needed if the program assigns serial numbers automatically).
 3. If the program has settings (the **Program Attributes** panel), check or change them.
-4. Optionally clear the check box of tests that should not run. Skipped tests are marked in the results and the report.
+4. Administrators may optionally clear the check box of individual tests or an entire test suite to skip them. Click a suite header row to collapse or expand its test cases.
 5. Press **Run**.
 
-During the run the results table fills in test by test, with the measured value, its limits and the result. The progress bar shows how many tests are done, and the counters show how many passed, failed, had an error or were skipped. Press **Stop** to abort the run.
+During the run the results table groups tests under collapsible suite headers, showing each suite's aggregate result badge alongside each test's measured value, limits, and result. The progress bar shows how many tests are done, and the counters show how many passed, failed, had an error or were skipped. Press **Stop** to abort the run.
 
 Some tests ask for an action (for example connecting a cable or entering a value). A dialog appears in the browser - follow the instructions and press the requested button. The test waits until you answer.
 
@@ -55,14 +55,15 @@ Some tests ask for an action (for example connecting a cable or entering a value
 
 | Result | Meaning |
 |---|---|
-| PASS | The value is within its limits. |
+| PASS | The value is within its limits (and for a full run, all required tests executed and passed). |
+| INCOMPLETE | No test failed, errored, or aborted, but an administrator modified skip selections before running; not a full acceptance pass. |
 | FAIL | The value is outside its limits. |
 | ERROR | The test could not be completed (for example an instrument did not answer). |
-| SKIPPED | The test was not run (cleared by the operator, or an earlier step failed). |
+| SKIPPED | The test was not run (cleared by an administrator, disabled by configuration, or skipped after an earlier failure). |
 | INFOONLY | The value is recorded for information only and does not affect the result. |
 | ABORTED | The run was stopped. |
 
-The run passes only if no test failed, had an error or was aborted. Some tests are retried automatically after a failure; the comment then says on which attempt the test passed.
+The run passes only if no test failed, had an error, or was aborted, and no tests were manually skipped by the operator. Some tests are retried automatically after a failure; the comment then says on which attempt the test passed.
 """
 
 RESULTS = """\
@@ -73,7 +74,7 @@ Every run is saved with the serial number, the operator, the test station, the d
 - The **Runs** page lists all runs. Open a run to view its report, or download it as HTML or PDF. If a run was stopped early, hover over its result to see why.
 - The **Tests** page shows the values of one or more tests across many runs, with a histogram - useful to see trends and how close units are to their limits. You can filter by test station.
 
-Each report also shows a **Config Hash** and a **Station Hash**. They identify the test limits and the station settings that were active during the run, so two runs with the same hashes were tested in exactly the same way. The **Test Station** section shows which station and software versions ran the test.
+PDF reports use a portrait A4 layout with all summary, DUT, program, and station traceability metadata on page 1 and suite-grouped detailed test results starting on page 2. Each report shows a **Config Hash**, **Station Hash**, Station Lock verification status (or Demo Mode watermark when run in Demo Mode), and the software/framework versions that ran the test.
 """
 
 NOT_READY = """\
@@ -96,9 +97,17 @@ Operators with the **admin** role see an **Admin Panel** link in the side bar.
 
 Add operators, change their name or role, deactivate or delete them, and set new passwords. The account you are logged in with cannot be deleted.
 
-## Station settings
+## Station settings and Demo Mode
 
-The **Station Settings** section shows the settings of this station (see the *Station settings* chapter for their meaning). **Save and apply** checks the values, keeps a backup of the previous settings in the data folder and reconnects the hardware. Settings cannot be changed while a test is running. Every change is recorded in the log, and the runs that follow show the new Station Hash.
+The **Station Settings** page in the side bar shows the settings of this station (see the *Station settings* chapter for their meaning). **Save and apply** checks the values, keeps a backup of the previous settings in the data folder and reconnects the hardware. Settings cannot be changed while a test is running or while the station is locked. Enabling **Demo mode** runs the tester with simulated hardware (when supported by the tester) and watermarks all reports as `DEMO`.
+
+## Station lock
+
+The **Station Lock** page lets an administrator seal the station's active files, versions, and configuration hashes. While locked, station settings and DUT edits are blocked, and every report is stamped as verified (or flags any detected drift).
+
+## Manual controls
+
+Administrators see a **Manual Control** section in the side bar for directly operating bench instruments (such as power supplies, debug probes, or DUT consoles) when no automated run is in progress.
 
 ## Clearing the database
 

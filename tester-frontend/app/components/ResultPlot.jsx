@@ -29,7 +29,7 @@ export default function ResultPlot(props) {
         return (
             <React.Fragment>
                 <TableRow>
-                    <TableCell style={{ paddingBottom: 0, paddingTop: 0 }} colSpan={10}>
+                    <TableCell style={{ paddingBottom: 0, paddingTop: 0 }} colSpan={9}>
                         <ResponsiveContainer width="100%" height={400}>
                             <LineChart
                                 data={points}

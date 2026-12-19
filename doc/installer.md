@@ -6,7 +6,7 @@
 
 | Location | Contents | On upgrade | On uninstall |
 |---|---|---|---|
-| `C:\Program Files\<name>\` | Embedded Python, all Python packages, the tester's files (`app\`), `launcher.py` | Replaced (old `python\`/`app\` are deleted first) | Removed |
+| `C:\Program Files\<name>\` | Embedded Python, all Python packages, the tester's files (`app\`), bundled CLI tools (`tools\`), `app.ico`, `launcher.py` | Replaced (old `python\`/`app\`/`tools\` are deleted first) | Removed |
 | `C:\ProgramData\<app_id>\` | `station.json`, database, `logs\` (writable by operators) | Kept | Kept |
 
 - Nothing is downloaded at install time; the station can be offline.
@@ -72,9 +72,10 @@ pyvisa==1.14.1
 | `include` | `["**/*"]` | Glob patterns (relative to `installer.json`) of files to install |
 | `exclude` | `[]` | Extra patterns to leave out. Always excluded: `__pycache__`, `*.pyc`, `*.db`, `.git`, `.venv`, `logs/`, `build/`, `dist/`, `installer.json`, `requirements*.txt` |
 | `data_files` | `[]` | Copied to the data folder **only if not already there** (e.g. a default `station.json`). Omit `station.json` to have each station configured from the [setup screen](user-guide.md#setup-mode-and-initialization-failures) on first start |
+| `tools` | `[]` | External CLI tools (`{name, url, extract}`) downloaded at build time, extracted into `{app}\tools`, and prepended to `PATH` by `launcher.py` (e.g. `probe-rs.exe`) |
 | `network` | `"local"` | `"local"`: only this PC can open the UI (listens on `127.0.0.1`, no firewall rule). `"lan"`: other machines can reach the UI and REST API (listens on `0.0.0.0`, adds an inbound firewall rule for `port`) |
 | `port` | `5050` | Web UI port |
-| `icon` | — | `.ico` for the installer and shortcuts |
+| `icon` | default tester icon | `.ico` or `.png` file for the installer, Start Menu/Desktop shortcuts, and startup window (`.png` is auto-converted to multi-size `.ico`; omits to use `tester/Assets/app.ico`). Set `TesterConfig.app_icon` for the browser favicon (`/favicon.ico` and `/icon.svg`). |
 | `python_version` | build Python | Embedded CPython version; must have the same minor version as the Python running the build |
 | `manual` | — | Generate a PDF user manual; see [User manual](#user-manual) |
 

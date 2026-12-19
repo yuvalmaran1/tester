@@ -27,6 +27,7 @@ class TesterConfig:
     ssl_key_file: Optional[str] = field(default=None)
     company_name: Optional[str] = field(default=None)  # Shown in the UI sidebar and reports
     company_logo: Optional[str] = field(default=None)  # Image file path (png/jpg/svg) shown in the UI sidebar and reports
+    app_icon: Optional[str] = field(default=None)      # Browser favicon & desktop app icon (ico/png/svg); defaults to tester icon
     tester_part_number: Optional[str] = field(default=None)     # Tester / station hardware P/N (overridable per station)
     tester_revision: Optional[str] = field(default=None)        # Tester / station hardware revision
     tester_sw_name: Optional[str] = field(default=None)         # Tester software / application name (defaults to name)
