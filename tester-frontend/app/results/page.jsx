@@ -9,7 +9,7 @@ import { RUN_KINDS, runKindLabel, runKindOf } from '../runKinds';
 
 const EMPTY_FILTERS = { dut: '', program: '', kind: '', serial_number: '', operator: '', station_id: '', result: '' };
 
-const RESULTS = ['', 'PASS', 'INCOMPLETE', 'FAIL', 'ERROR', 'SKIPPED', 'ABORTED'];
+const RESULTS = ['', 'PASS', 'INCOMPLETE', 'INVALID', 'FAIL', 'ERROR', 'SKIPPED', 'ABORTED'];
 
 const FILTER_INPUT_SX = {
     background: 'var(--bg-base)',

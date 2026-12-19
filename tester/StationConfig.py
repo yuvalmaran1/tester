@@ -12,6 +12,13 @@ from pydantic import BaseModel, ConfigDict, Field, SecretBytes, SecretStr, Valid
 from pydantic_core import to_jsonable_python
 
 
+DEFAULT_MAINTENANCE_CATEGORIES = (
+    'Fixture maintenance', 'Pogo pins or contacts', 'Cleaning', 'Instrument swap or repair',
+    'Component service or replacement', 'Cable or adapter replacement', 'Software or configuration',
+    'Calibration note', 'Downtime reason', 'Other',
+)
+
+
 class StationConfig(BaseModel):
     """Base class for per-station hardware configuration.
 
@@ -84,6 +91,9 @@ class StationConfig(BaseModel):
     upstream_sync_interval_s: int = Field(
         300, ge=0, le=86400, title='Upstream sync interval (s)',
         description='Seconds between automatic background syncs to PostgreSQL (0 = manual sync only).')
+    maintenance_categories: list[str] = Field(
+        default_factory=lambda: list(DEFAULT_MAINTENANCE_CATEGORIES), title='Maintenance log categories',
+        description='Categories operators pick from when adding a manual entry to the maintenance log.')
 
 
 # ── station.json file handling ─────────────────────────────────────────────────

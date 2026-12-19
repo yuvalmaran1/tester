@@ -174,6 +174,9 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
         self.interface.calibration_override_handler = self._calibration_override_handler
         self.interface.get_calibrations_handler = self._get_calibrations_handler
         self.interface.get_calibration_results_handler = self._get_calibration_results_handler
+        self.interface.get_maintenance_log_handler = self._get_maintenance_log_handler
+        self.interface.add_maintenance_entry_handler = self._add_maintenance_entry_handler
+        self.interface.maintenance_report_handler = self._maintenance_report_handler
         self.upstream_sync = UpstreamSyncManager(self.db, self.station_config, self.station_id)
         if config.ui is True:
             self.upstream_sync.start_background()

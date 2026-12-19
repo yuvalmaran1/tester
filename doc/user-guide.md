@@ -454,6 +454,12 @@ Programs, test suites and test cases list what they need with `requires`. A prog
 
 When a required calibration has expired, failed, or never passed on this station, the dashboard shows why and the run is refused (REST: `403`). Unticking the tests that need it lets the run start. An admin can override for one run with a reason; the override is recorded in the audit history and in the run's report. Every run records the state of the calibrations it used, and the dashboard shows calibrations that are due soon.
 
+Calibrations and self-tests can also be edited in the DUT Editor under **Calibrations & self-tests**, above the tree; each program, suite and test case picks what it needs under **Requires**.
+
+A run started through an override is recorded as made with an invalid calibration and can never pass: if all its tests pass, its result is **INVALID**. Every run report has a **Calibration and Self-test** section with the state of each calibration at run start, the run that last passed it (linked), when it expires, and the days or runs that were left.
+
+The **Maintenance** page shows each calibration and self-test with its remaining days and runs, and the station's maintenance log: calibration, self-test and verification runs, calibration state changes and overrides, and manual entries. Operators add manual entries (component service or replacement, cleaning, instrument swap and so on) with a category, optional asset serial and free text; entries cannot be edited, so a correction is a new entry. The categories are set in Station Settings (`maintenance_categories`). **View report (PDF)** prints the status and the log for the selected period.
+
 Test code reads calibration results, which are the ordinary test results of the last passing calibration run:
 
 ```python

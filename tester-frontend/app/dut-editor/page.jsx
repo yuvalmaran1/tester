@@ -2,11 +2,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { socket } from '../socket';
 import DutTree from '../components/dut-editor/DutTree';
-import NodeEditor from '../components/dut-editor/NodeEditor';
+import NodeEditor, { CalibrationsEditor } from '../components/dut-editor/NodeEditor';
 import PopupMenu from '../components/dut-editor/PopupMenu';
 import { Icon, LEGEND, typeMeta } from '../components/dut-editor/icons';
 import {
-    ID, addDut, addProgram, addRef, addSuite, addTestCase, allContainerKeys, ancestorsOf, applyDrop,
+    CAL_KEY, ID, addDut, addProgram, addRef, addSuite, addTestCase, allContainerKeys, ancestorsOf, applyDrop,
     buildIndex, changedKeys, describe, dropRule, duplicate, flatten, fromConfig, keyForPath, move,
     mutate, remove, suiteUsage, toConfig, validate,
 } from '../components/dut-editor/treeModel';
@@ -154,6 +154,11 @@ export default function DutEditorPage() {
         }
     }, [readOnly]);
     const apply = useCallback(([next, sel]) => commit(next, sel), [commit]);
+
+    const onEditCalibrations = useCallback((fn) => {
+        const [next] = mutate(model, (m) => fn(m));
+        commit(next);
+    }, [model, commit]);
 
     const onEdit = useCallback((id, fn) => {
         const [next] = mutate(model, (m, ix) => fn(ix[id].obj, m, ix));
@@ -364,6 +369,17 @@ export default function DutEditorPage() {
                         <ToolBtn icon="expand" label="Expand all" onClick={() => setExpanded(new Set(allContainerKeys(model)))} />
                         <ToolBtn icon="collapse" label="Collapse all" onClick={() => setExpanded(new Set(model.duts.map((d) => d[ID])))} />
                     </div>
+                    <button type="button" onClick={() => setSelKey(CAL_KEY)} aria-pressed={selKey === CAL_KEY}
+                        style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', textAlign: 'left', padding: '0.45rem 0.75rem',
+                            border: 0, borderBottom: '1px solid var(--border)', cursor: 'pointer', fontSize: '0.8rem',
+                            background: selKey === CAL_KEY ? 'rgba(99,102,241,0.14)' : 'transparent', color: 'var(--text-primary)',
+                            boxShadow: selKey === CAL_KEY ? 'inset 2px 0 0 var(--accent)' : 'none' }}>
+                        <span style={{ color: '#d97706' }}>◎</span>
+                        <span style={{ flex: 1 }}>Calibrations &amp; self-tests</span>
+                        <span style={{ color: issueLevels.get(CAL_KEY) === 'error' ? '#ef4444' : 'var(--text-muted)', fontSize: '0.72rem' }}>
+                            {(model.calibrations || []).length}{issueLevels.get(CAL_KEY) ? ' ⚠' : ''}
+                        </span>
+                    </button>
                     <div style={{ padding: '0.4rem 0.5rem', borderBottom: '1px solid var(--border)' }}>
                         <input className="dte-input" placeholder="Filter tree… (name, class, module)" aria-label="Filter tree" value={filter} onChange={(e) => setFilter(e.target.value)} />
                     </div>
@@ -402,7 +418,9 @@ export default function DutEditorPage() {
                 {/* Editor pane */}
                 <section aria-label="Item editor" style={{ flex: 1, overflow: 'auto', padding: '1.25rem 1.5rem 2rem', minWidth: 0 }}>
                     <div style={{ maxWidth: 900 }}>
-                        <NodeEditor model={model} node={node} catalog={catalog} issues={nodeIssues} readOnly={readOnly} onEdit={onEdit} onSelect={select} />
+                        {selKey === CAL_KEY
+                            ? <CalibrationsEditor model={model} issues={nodeIssues} readOnly={readOnly} onChange={onEditCalibrations} />
+                            : <NodeEditor model={model} node={node} catalog={catalog} issues={nodeIssues} readOnly={readOnly} onEdit={onEdit} onSelect={select} />}
                     </div>
                 </section>
             </div>

@@ -2,6 +2,7 @@
 import { Dialog, DialogActions, DialogContent, DialogTitle } from '@mui/material';
 import * as React from 'react';
 import { socket } from '../socket';
+import { fmtDays } from './CalibrationStatusCards';
 
 const TONE = {
     block: { bg: 'rgba(239,68,68,0.08)', border: 'rgba(239,68,68,0.35)', color: 'var(--fail)' },
@@ -29,9 +30,15 @@ export default function CalibrationPanel({ calibration, isAdmin, running }) {
     const blocking = calibration.blocking || [];
     const override = calibration.override;
     const required = new Set(calibration.required || []);
-    const attention = all.filter((c) => !required.has(c.id) && c.state !== 'ok');
-    const dueSoon = all.filter((c) => required.has(c.id) && c.state === 'due_soon');
-    if (!blocking.length && !attention.length && !dueSoon.length && !override) return null;
+    if (!blocking.length && !all.length && !override) return null;
+    const remaining = (c) => {
+        if (c.state === 'unknown') return 'never done';
+        if (c.state === 'failed') return 'failed';
+        const parts = [];
+        if (c.days_remaining != null) parts.push(fmtDays(c.days_remaining));
+        if (c.runs_remaining != null) parts.push(`${c.runs_remaining} runs`);
+        return parts.join(' · ') || c.state_label;
+    };
 
     const submit = () => {
         if (!reason.trim()) return;
@@ -68,17 +75,18 @@ export default function CalibrationPanel({ calibration, isAdmin, running }) {
                     </div>
                 </div>
             )}
-            {(dueSoon.length > 0 || attention.length > 0) && (
-                <div className="rounded-lg px-3 py-2 text-xs flex flex-wrap gap-x-4 gap-y-1"
-                    style={{ background: TONE.warn.bg, border: `1px solid ${TONE.warn.border}`, color: 'var(--text-secondary)' }}>
-                    {[...dueSoon, ...attention].map((c) => (
+            {all.length > 0 && (
+                <a href="/maintenance" className="rounded-lg px-3 py-2 text-xs flex flex-wrap items-center gap-x-4 gap-y-1"
+                    title="Open the Maintenance page"
+                    style={{ background: 'var(--bg-base)', border: '1px solid var(--border)', color: 'var(--text-secondary)', textDecoration: 'none' }}>
+                    <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Calibration</span>
+                    {all.map((c) => (
                         <span key={c.id} title={c.summary}>
                             <span style={{ color: STATE_COLOR[c.state] || '#94a3b8', fontWeight: 600 }}>● {c.name}</span>
-                            {' '}{c.state_label}{c.valid_until && c.state === 'due_soon' ? ` · until ${c.valid_until.slice(0, 16)}` : ''}
-                            {c.runs_remaining != null && c.state === 'due_soon' ? ` · ${c.runs_remaining} runs left` : ''}
+                            {' '}{remaining(c)}{required.has(c.id) ? ' (needed)' : ''}
                         </span>
                     ))}
-                </div>
+                </a>
             )}
             <Dialog open={open} onClose={() => setOpen(false)} maxWidth="xs" fullWidth>
                 <DialogTitle sx={{ fontSize: '1rem', fontWeight: 600 }}>Override calibration for one run</DialogTitle>

@@ -16,8 +16,8 @@ class SQLiteDatabase(DatabaseInterface):
     """SQLite database implementation."""
 
     RUNS_TABLE = "runs"
-    RUNS_COLS_DEF = "run_id integer primary key autoincrement, tester text, tester_ver text, dut text, dut_desc text, dut_product_id text, dut_image text, program text, program_desc text, start_date text, end_date text, result text, log text, attachment blob, program_modified integer, program_attr text, operator text, serial_number text, config_hash text, station_config_hash text, station_id text, hostname text, framework_version text, python_version text, os text, metadata text, abort_reason text, aborted_by text, lock_status text, lock_details text, run_kind text"
-    RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by, lock_status, lock_details, run_kind"
+    RUNS_COLS_DEF = "run_id integer primary key autoincrement, tester text, tester_ver text, dut text, dut_desc text, dut_product_id text, dut_image text, program text, program_desc text, start_date text, end_date text, result text, log text, attachment blob, program_modified integer, program_attr text, operator text, serial_number text, config_hash text, station_config_hash text, station_id text, hostname text, framework_version text, python_version text, os text, metadata text, abort_reason text, aborted_by text, lock_status text, lock_details text, run_kind text, calibrations text"
+    RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by, lock_status, lock_details, run_kind, calibrations"
     RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number, station_id, abort_reason, aborted_by, lock_status, run_kind"
     RESULT_TABLE = "results"
     RESULT_COLS_DEF = "result_id integer primary key autoincrement, run_id integer, date text, suite text, name text, tolerance text, value text, unit text, result text, comment text, infoonly integer, skip integer, attr text, result_type text, role text"
@@ -435,6 +435,20 @@ class SQLiteDatabase(DatabaseInterface):
                 f"AND COALESCE(NULLIF(run_kind, ''), 'production') IN ({','.join('?' * len(kinds))})",
                 (station_id, since, *kinds))
             return int(cursor.fetchone()[0])
+
+    def get_maintenance_runs(self, station_id: str, start: str = '', end: str = '') -> list:
+        """Calibration, self-test and verification runs of a station, newest first."""
+        sql = (f"SELECT run_id, dut, program, run_kind, start_date, end_date, result, operator, serial_number FROM {self.RUNS_TABLE} WHERE station_id = ? AND COALESCE(NULLIF(run_kind, ''), 'production') != 'production'")
+        params = [station_id]
+        if start:
+            sql += ' AND start_date >= ?'; params.append(start)
+        if end:
+            sql += ' AND start_date <= ?'; params.append(end)
+        with self._connect() as con:
+            cursor = con.cursor()
+            cursor.execute(sql + ' ORDER BY run_id DESC', params)
+            keys = [c.strip() for c in "run_id, dut, program, run_kind, start_date, end_date, result, operator, serial_number".split(',')]
+            return [dict(zip(keys, r)) for r in cursor.fetchall()]
 
     def get_calibration_states(self, station_id: str) -> dict:
         with self._connect() as con:

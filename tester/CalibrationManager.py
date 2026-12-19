@@ -11,6 +11,8 @@ from __future__ import annotations
 import threading
 from datetime import datetime
 
+from . import Maintenance
+from .StationConfig import DEFAULT_MAINTENANCE_CATEGORIES
 from .Calibration import (
     STATE_LABELS, CalibrationRequiredError, CalibrationResults, evaluate, parse_calibrations,
     required_calibrations,
@@ -140,16 +142,39 @@ class CalibrationMixin:
         raise CalibrationRequiredError(f"Required calibration not valid: {reasons}", blockers)
 
     def _record_run_calibrations(self, run) -> None:
-        """Store the calibration state used by *run* in its metadata (shown in the report)."""
+        """Store the station's calibration state at run start in ``run.calibrations`` (DB + report).
+
+        Every declared calibration is recorded, flagged ``required`` when this run
+        needs it. ``invalid`` is set when a required one was not valid (only
+        possible through an admin override); such a run can never PASS.
+        """
         program = self.active_program
-        for cid in required_calibrations(program):
-            st = self.calibration_status.get(cid)
-            self.metadata.set(f"calibration:{cid}", st.summary() if st else 'not declared')
+        required = required_calibrations(program)
+        items = []
+        for c in getattr(self, 'calibrations', []):
+            st = self.calibration_status.get(c.id)
+            d = st.to_dict() if st else {'id': c.id, 'name': c.name, 'kind': c.kind, 'state': 'unknown',
+                                         'valid': False}
+            d['required'] = c.id in required
+            items.append(d)
+        for cid in required:
+            if self.calibration_definition(cid) is None:
+                items.append({'id': cid, 'name': cid, 'state': 'undeclared', 'valid': False, 'required': True,
+                              'summary': 'not declared in duts.json'})
         ov = self._run_calibration_override
+        blockers = ov.get('blockers', []) if ov else []
+        if not items and not ov:
+            run.calibrations = {}
+            return
+        run.calibrations = {
+            'evaluated_at': self._calibration_clock().strftime('%Y-%m-%d %H:%M:%S'),
+            'required': required,
+            'invalid': bool(blockers),
+            'items': items,
+            'override': ({'by': ov.get('by', ''), 'reason': ov.get('reason', ''), 'at': ov.get('at', ''),
+                          'blockers': blockers} if ov else None),
+        }
         if ov:
-            self.metadata.set('calibration_override',
-                              f"{ov.get('by', '')}: {ov.get('reason', '')} "
-                              f"(overrode: {', '.join(b['name'] for b in ov.get('blockers', []))})")
             try:
                 self.db.append_config_history(
                     self.station_id, ov.get('by', ''), 'calibration_override_used',
@@ -206,6 +231,66 @@ class CalibrationMixin:
             self._calibration_results_cache[run_id] = cached
         return CalibrationResults(id=cal_id, run_id=run_id, passed_at=st.last_pass_at, state=st.state,
                                   results=cached)
+
+    # ── maintenance log ──────────────────────────────────────────────────────
+
+    def maintenance_categories(self) -> list[str]:
+        cats = list(getattr(self.station_config, 'maintenance_categories', None) or [])
+        return cats or list(DEFAULT_MAINTENANCE_CATEGORIES)
+
+    def maintenance_log(self, start: str = '', end: str = '', types=None, category: str = '') -> list[dict]:
+        return Maintenance.build_log(self.db, self.station_id, start, end, types, category)
+
+    def add_maintenance_entry(self, data: dict) -> tuple[dict | None, str]:
+        """Append a manual maintenance entry by the current operator; returns (entry, error)."""
+        details, err = Maintenance.validate_entry(data, self.maintenance_categories())
+        if err:
+            return None, err
+        op = self.current_operator or {}
+        by = op.get('display_name') or op.get('username', '')
+        summary = f"[{details['category']}] {details['text'][:120]}"
+        rec = self.db.append_config_history(self.station_id, by, Maintenance.MANUAL_EVENT, summary, details)
+        self.logger.info(f"Maintenance entry by {by}: {summary}")
+        return rec, ''
+
+    @staticmethod
+    def _log_args(args: dict) -> dict:
+        types = [t for t in str(args.get('types') or '').split(',') if t in Maintenance.ENTRY_TYPES]
+        return {'start': str(args.get('start') or '')[:10], 'end': str(args.get('end') or '')[:10],
+                'types': types or None, 'category': str(args.get('category') or '')}
+
+    def _get_maintenance_log_handler(self, args: dict):
+        if not self._is_authenticated():
+            return {'error': 'Authentication required'}, 401
+        return {
+            'station_id': self.station_id,
+            'entries': self.maintenance_log(**self._log_args(args)),
+            'categories': self.maintenance_categories(),
+            'types': [{'id': t, 'label': Maintenance.TYPE_LABELS[t]} for t in Maintenance.ENTRY_TYPES],
+            'calibration': self.calibration_snapshot(),
+        }, 200
+
+    def _add_maintenance_entry_handler(self, body: dict):
+        if not self._is_authenticated():
+            return {'error': 'Authentication required'}, 401
+        rec, err = self.add_maintenance_entry(body)
+        if err:
+            return {'error': err}, 400
+        return {'entry': rec}, 201
+
+    def _maintenance_report_handler(self, args: dict):
+        """Returns (pdf bytes, filename) or (error dict, status)."""
+        if not self._is_authenticated():
+            return {'error': 'Authentication required'}, 401
+        a = self._log_args(args)
+        entries = self.maintenance_log(**a)
+        info = self.environment_info() if hasattr(self, 'environment_info') else {}
+        pdf = Maintenance.render_pdf(
+            entries=entries, calibrations=[s.to_dict() for s in self.calibration_status.values()],
+            station={'station_id': self.station_id, 'hostname': info.get('hostname', ''), 'tester': self.name},
+            start=a['start'], end=a['end'], company_name=getattr(self.config, 'company_name', '') or '')
+        name = f"maintenance_{self.station_id}_{datetime.now().strftime('%Y%m%d')}.pdf"
+        return pdf, name
 
     # ── snapshot (state, REST, future heartbeat) ─────────────────────────────
 

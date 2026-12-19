@@ -2,6 +2,8 @@
 // drag & drop rules, structural edits and validation. No React in here.
 
 export const ID = '__id';
+/** Pseudo selection key of the calibrations & self-tests editor. */
+export const CAL_KEY = '__calibrations__';
 export const FILE_KEY = '_file';
 
 let counter = 0;
@@ -489,13 +491,53 @@ export function validate(model, catalog) {
             });
         });
     });
+    validateCalibrations(model, err, warn);
     return issues;
+}
+
+const CAL_KINDS = ['calibration', 'self_test', 'verification'];
+
+function validateCalibrations(model, err, warn) {
+    const cals = model.calibrations || [];
+    const ids = new Set();
+    cals.forEach((c) => {
+        const label = `Calibration '${c.name || c.id || '?'}'`;
+        if (!String(c.id ?? '').trim()) err(CAL_KEY, `${label}: id is empty`);
+        else if (ids.has(c.id)) err(CAL_KEY, `Duplicate calibration id '${c.id}'`);
+        ids.add(c.id);
+        const kind = c.kind || 'calibration';
+        if (!CAL_KINDS.includes(kind)) err(CAL_KEY, `${label}: invalid kind '${kind}'`);
+        const dut = model.duts.find((d) => d.name === c.dut);
+        const prog = dut && dut.programs.find((p) => p.name === c.program);
+        if (!c.dut || !c.program) err(CAL_KEY, `${label}: select the DUT and program that perform it`);
+        else if (!prog) err(CAL_KEY, `${label}: program '${c.program}' not found in DUT '${c.dut}'`);
+        else if ((prog.kind || 'production') !== kind) err(CAL_KEY, `${label} is a ${kind} but program '${c.program}' has kind '${prog.kind || 'production'}'`);
+        if (!isNum(c.valid_days) && !isNum(c.valid_runs)) err(CAL_KEY, `${label}: set valid days and/or valid runs`);
+        ['valid_days', 'valid_runs', 'lead_days', 'lead_runs'].forEach((k) => {
+            if (c[k] !== undefined && !(isNum(c[k]) && c[k] >= 0)) err(CAL_KEY, `${label}: ${k} must be a non-negative number`);
+        });
+    });
+    const check = (obj, key, label) => (obj.requires || []).forEach((r) => {
+        if (!ids.has(r)) err(key, `${label} requires undeclared calibration '${r}'`);
+    });
+    model.duts.forEach((d) => {
+        d.programs.forEach((p) => check(p, p[ID], `Program '${p.name}'`));
+        d.testsuites.forEach((s) => { check(s, s[ID], `Suite '${s.name}'`); s.testcases.forEach((t) => check(t, t[ID], `Test case '${t.name}'`)); });
+    });
+    if (!cals.length) return;
+    const used = new Set();
+    model.duts.forEach((d) => {
+        d.programs.forEach((p) => (p.requires || []).forEach((r) => used.add(r)));
+        d.testsuites.forEach((s) => { (s.requires || []).forEach((r) => used.add(r)); s.testcases.forEach((t) => (t.requires || []).forEach((r) => used.add(r))); });
+    });
+    cals.forEach((c) => { if (c.id && !used.has(c.id)) warn(CAL_KEY, `Calibration '${c.name || c.id}' is not required by any program, suite or test`); });
 }
 
 /** Map a backend error path (e.g. ['duts', 0, 'testsuites', 2]) to a tree key. */
 export function keyForPath(model, path) {
     let cur = model;
     let key = null;
+    if ((path || [])[0] === 'calibrations') return CAL_KEY;
     for (const seg of path || []) {
         if (seg === 'sn_generator') return key ? `${key}:sn` : null;
         cur = cur?.[seg];

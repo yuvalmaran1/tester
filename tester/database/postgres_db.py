@@ -14,8 +14,8 @@ class PostgreSQLDatabase(DatabaseInterface):
     """PostgreSQL database implementation with connection pooling."""
 
     RUNS_TABLE = "runs"
-    RUNS_COLS_DEF = "run_id SERIAL PRIMARY KEY, tester TEXT, tester_ver TEXT, dut TEXT, dut_desc TEXT, dut_product_id TEXT, dut_image TEXT, program TEXT, program_desc TEXT, start_date TEXT, end_date TEXT, result TEXT, log TEXT, attachment BYTEA, program_modified BOOLEAN, program_attr TEXT, operator TEXT, serial_number TEXT, config_hash TEXT, station_config_hash TEXT, station_id TEXT, hostname TEXT, framework_version TEXT, python_version TEXT, os TEXT, metadata TEXT, abort_reason TEXT, aborted_by TEXT, lock_status TEXT, lock_details TEXT, run_kind TEXT"
-    RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by, lock_status, lock_details, run_kind"
+    RUNS_COLS_DEF = "run_id SERIAL PRIMARY KEY, tester TEXT, tester_ver TEXT, dut TEXT, dut_desc TEXT, dut_product_id TEXT, dut_image TEXT, program TEXT, program_desc TEXT, start_date TEXT, end_date TEXT, result TEXT, log TEXT, attachment BYTEA, program_modified BOOLEAN, program_attr TEXT, operator TEXT, serial_number TEXT, config_hash TEXT, station_config_hash TEXT, station_id TEXT, hostname TEXT, framework_version TEXT, python_version TEXT, os TEXT, metadata TEXT, abort_reason TEXT, aborted_by TEXT, lock_status TEXT, lock_details TEXT, run_kind TEXT, calibrations TEXT"
+    RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by, lock_status, lock_details, run_kind, calibrations"
     RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number, station_id, abort_reason, aborted_by, lock_status, run_kind"
     RESULT_TABLE = "results"
     RESULT_COLS_DEF = "result_id SERIAL PRIMARY KEY, run_id INTEGER, date TEXT, suite TEXT, name TEXT, tolerance TEXT, value TEXT, unit TEXT, result TEXT, comment TEXT, infoonly INTEGER, skip INTEGER, attr TEXT, result_type TEXT, role TEXT"
@@ -461,6 +461,18 @@ class PostgreSQLDatabase(DatabaseInterface):
             f"AND COALESCE(NULLIF(run_kind, ''), 'production') IN ({','.join(['%s'] * len(kinds))})",
             (station_id, since, *kinds))
         return int(rows[0][0])
+
+    def get_maintenance_runs(self, station_id: str, start: str = '', end: str = '') -> list:
+        """Calibration, self-test and verification runs of a station, newest first."""
+        sql = (f"SELECT run_id, dut, program, run_kind, start_date, end_date, result, operator, serial_number FROM {self.RUNS_TABLE} WHERE station_id = %s AND COALESCE(NULLIF(run_kind, ''), 'production') != 'production'")
+        params = [station_id]
+        if start:
+            sql += ' AND start_date >= %s'; params.append(start)
+        if end:
+            sql += ' AND start_date <= %s'; params.append(end)
+        rows = self._calib_fetch(sql + ' ORDER BY run_id DESC', tuple(params))
+        keys = [c.strip() for c in "run_id, dut, program, run_kind, start_date, end_date, result, operator, serial_number".split(',')]
+        return [dict(zip(keys, r)) for r in rows]
 
     def get_calibration_states(self, station_id: str) -> dict:
         rows = self._calib_fetch(

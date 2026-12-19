@@ -109,6 +109,9 @@ class TestDB:
     def count_runs_since(self, since: str, station_id: str, kinds=('production',)) -> int:
         return self.db.count_runs_since(since, station_id, kinds)
 
+    def get_maintenance_runs(self, station_id: str, start: str = '', end: str = '') -> list:
+        return self.db.get_maintenance_runs(station_id, start, end)
+
     def get_calibration_states(self, station_id: str) -> dict:
         return self.db.get_calibration_states(station_id)
 

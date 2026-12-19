@@ -322,16 +322,161 @@ const RetryFields = ({ obj, edit, hint, placeholder }) => (
     </>
 );
 
-/** Calibration ids (duts.json `calibrations`) this item needs; edited as a comma-separated list. */
-const RequiresField = ({ obj, edit, what }) => (
-    <Field label="Requires calibrations" hint={`Ids from duts.json "calibrations" that must be valid to run this ${what}`} full>
-        <TextInput value={(obj.requires || []).join(', ')} label="Requires calibrations" placeholder="e.g. dmm, selftest"
-            onCommit={(v) => edit((o) => {
-                const ids = String(v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
-                setOpt(o, 'requires', ids.length ? [...new Set(ids)] : undefined);
-            })} />
-    </Field>
-);
+const CAL_KIND_LABEL = { calibration: 'Calibration', self_test: 'Self-test', verification: 'Verification' };
+
+/** Calibrations this item needs: toggle chips of the ids declared in duts.json `calibrations`. */
+const RequiresField = ({ obj, edit, what, model }) => {
+    const declared = model?.calibrations || [];
+    const req = obj.requires || [];
+    const unknown = req.filter((r) => !declared.some((c) => c.id === r));
+    const toggle = (id) => edit((o) => {
+        const cur = o.requires || [];
+        const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+        setOpt(o, 'requires', next.length ? next : undefined);
+    });
+    return (
+        <Field label="Requires (calibration / self-test)" full
+            hint={declared.length ? `Must be valid on the station to run this ${what}` : 'Declare calibrations and self-tests first (Calibrations & self-tests, above the tree)'}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {declared.map((c) => {
+                    const on = req.includes(c.id);
+                    return (
+                        <button key={c.id} type="button" onClick={() => toggle(c.id)} aria-pressed={on}
+                            style={{ fontSize: '0.75rem', padding: '3px 9px', borderRadius: 12, cursor: 'pointer',
+                                border: `1px solid ${on ? 'var(--accent)' : 'var(--border)'}`,
+                                background: on ? 'rgba(99,102,241,0.15)' : 'transparent', color: on ? 'var(--text-primary)' : 'var(--text-secondary)' }}>
+                            {on ? '✓ ' : ''}{c.name || c.id} <span style={{ color: 'var(--text-muted)' }}>({CAL_KIND_LABEL[c.kind || 'calibration']})</span>
+                        </button>
+                    );
+                })}
+                {unknown.map((id) => (
+                    <button key={id} type="button" onClick={() => toggle(id)} title="Not declared: click to remove"
+                        style={{ fontSize: '0.75rem', padding: '3px 9px', borderRadius: 12, border: '1px solid #ef4444', background: 'rgba(239,68,68,0.1)', color: '#ef4444', cursor: 'pointer' }}>
+                        ✕ {id} (undeclared)
+                    </button>
+                ))}
+            </div>
+        </Field>
+    );
+};
+
+/** Users of a calibration id: programs, suites and test cases that list it in `requires`. */
+export function calibrationUsers(model, id) {
+    const out = [];
+    (model.duts || []).forEach((d) => {
+        (d.programs || []).forEach((p) => { if ((p.requires || []).includes(id)) out.push(`${d.name} › program ${p.name}`); });
+        (d.testsuites || []).forEach((st) => {
+            if ((st.requires || []).includes(id)) out.push(`${d.name} › suite ${st.name}`);
+            (st.testcases || []).forEach((t) => { if ((t.requires || []).includes(id)) out.push(`${d.name} › ${st.name} › ${t.name}`); });
+        });
+    });
+    return out;
+}
+
+/** Editor for the top-level `calibrations` list: calibrations, self-tests and verifications. */
+export function CalibrationsEditor({ model, issues, readOnly, onChange }) {
+    const cals = model.calibrations || [];
+    const set = (fn) => { if (!readOnly) onChange((m) => { m.calibrations = m.calibrations || []; fn(m.calibrations, m); if (!m.calibrations.length) delete m.calibrations; }); };
+    const editAt = (i, fn) => set((arr) => fn(arr[i]));
+    const add = (kind) => set((arr, m) => {
+        const base = kind === 'self_test' ? 'selftest' : kind;
+        let n = 1; while (arr.some((c) => c.id === (n === 1 ? base : `${base}${n}`))) n += 1;
+        const d = m.duts[0] || { name: '', programs: [] };
+        const prog = (d.programs || []).find((p) => (p.kind || 'production') === kind);
+        arr.push({ id: n === 1 ? base : `${base}${n}`, name: CAL_KIND_LABEL[kind], kind, dut: d.name,
+            program: prog ? prog.name : '', valid_days: kind === 'self_test' ? 1 : 90, ...(kind === 'self_test' ? {} : { lead_days: 7 }) });
+    });
+    const remove = (i) => set((arr) => { arr.splice(i, 1); });
+    const rename = (i, newId) => set((arr, m) => {
+        const old = arr[i].id;
+        arr[i].id = newId;
+        if (!old || !newId || old === newId) return;
+        const fix = (o) => { if (o.requires) o.requires = o.requires.map((r) => (r === old ? newId : r)); };
+        (m.duts || []).forEach((d) => { (d.programs || []).forEach(fix); (d.testsuites || []).forEach((st) => { fix(st); (st.testcases || []).forEach(fix); }); });
+    });
+    const setProgramKind = (dutName, progName, kind) => set((arr, m) => {
+        const p = (m.duts.find((d) => d.name === dutName)?.programs || []).find((x) => x.name === progName);
+        if (p) p.kind = kind;
+    });
+    const errors = issues.filter((i) => i.sev === 'error');
+    return (
+        <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.7rem', marginBottom: '1rem' }}>
+                <span style={{ width: 34, height: 34, borderRadius: 8, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: '#d97706', background: '#d9770622' }}>
+                    <Icon name="program" size={20} />
+                </span>
+                <div>
+                    <div style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-primary)' }}>Calibrations & self-tests</div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                        Station procedures, the program that performs each, and how long a pass stays valid. Programs, suites and tests pick what they need under “Requires”.
+                    </div>
+                </div>
+            </div>
+            {issues.length > 0 && (
+                <Note tone={errors.length ? 'error' : 'warning'}>
+                    {issues.map((i, n) => <div key={n}>{i.sev === 'error' ? '⛔' : '⚠'} {i.msg}</div>)}
+                </Note>
+            )}
+            {cals.length === 0 && (
+                <Note>No calibrations or self-tests yet. Add one below; it needs a program of the same kind to perform it.</Note>
+            )}
+            {cals.map((c, i) => {
+                const dut = (model.duts || []).find((d) => d.name === c.dut);
+                const programs = dut ? dut.programs || [] : [];
+                const prog = programs.find((p) => p.name === c.program);
+                const kind = c.kind || 'calibration';
+                const mismatch = prog && (prog.kind || 'production') !== kind;
+                const users = calibrationUsers(model, c.id);
+                return (
+                    <Card key={i} title={`${CAL_KIND_LABEL[kind]}: ${c.name || c.id || '(unnamed)'}`}
+                        extra={users.length ? `required by ${users.length}` : 'not required by anything yet'}>
+                        <Grid>
+                            <Field label="Id" hint="Used in Requires and by Calibrations().get(id)">
+                                <TextInput value={c.id} label="Id" mono onCommit={(v) => rename(i, String(v ?? '').trim())} />
+                            </Field>
+                            <Field label="Name"><TextInput value={c.name} label="Name" onCommit={(v) => editAt(i, (o) => setOpt(o, 'name', v))} /></Field>
+                            <Field label="Kind">
+                                <Select label="Kind" value={kind} options={Object.entries(CAL_KIND_LABEL).map(([value, label]) => ({ value, label }))}
+                                    onChange={(v) => editAt(i, (o) => { o.kind = v; })} />
+                            </Field>
+                            <Field label="Device (DUT)">
+                                <Select label="DUT" value={c.dut || ''} options={[{ value: '', label: 'Select…' }, ...(model.duts || []).map((d) => ({ value: d.name, label: d.name }))]}
+                                    onChange={(v) => editAt(i, (o) => { o.dut = v; o.program = ''; })} />
+                            </Field>
+                            <Field label="Performed by program" full hint={mismatch ? undefined : 'Its last passing run on the station sets the validity; its results are what test code reads'}>
+                                <Select label="Program" value={c.program || ''}
+                                    options={[{ value: '', label: 'Select…' }, ...programs.map((p) => ({ value: p.name, label: `${p.name} (${RUN_KIND_LABELS[p.kind || 'production']})` }))]}
+                                    onChange={(v) => editAt(i, (o) => { o.program = v; })} />
+                                {mismatch && (
+                                    <div style={{ color: '#d97706', fontSize: '0.72rem', marginTop: 4 }}>
+                                        This program&apos;s kind is {RUN_KIND_LABELS[prog.kind || 'production']}.{' '}
+                                        {!readOnly && <button type="button" className="dte-link" onClick={() => setProgramKind(c.dut, c.program, kind)}>Set it to {CAL_KIND_LABEL[kind]}</button>}
+                                    </div>
+                                )}
+                            </Field>
+                            <Field label="Valid for (days)"><NumberInput value={c.valid_days} label="Valid days" placeholder="—" onCommit={(v) => editAt(i, (o) => setOpt(o, 'valid_days', v))} /></Field>
+                            <Field label="Valid for (production runs)"><NumberInput integer value={c.valid_runs} label="Valid runs" placeholder="—" onCommit={(v) => editAt(i, (o) => setOpt(o, 'valid_runs', v))} /></Field>
+                            <Field label="Due soon (days before)"><NumberInput value={c.lead_days} label="Lead days" placeholder="—" onCommit={(v) => editAt(i, (o) => setOpt(o, 'lead_days', v))} /></Field>
+                            <Field label="Due soon (runs left)"><NumberInput integer value={c.lead_runs} label="Lead runs" placeholder="—" onCommit={(v) => editAt(i, (o) => setOpt(o, 'lead_runs', v))} /></Field>
+                            <Field label="Description" full><TextInput value={c.description} label="Description" onCommit={(v) => editAt(i, (o) => setOpt(o, 'description', v))} /></Field>
+                        </Grid>
+                        {users.length > 0 && (
+                            <div style={{ marginTop: 10, fontSize: '0.72rem', color: 'var(--text-muted)' }}>Required by: {users.join(' · ')}</div>
+                        )}
+                        {!readOnly && <button type="button" className="dte-link" style={{ marginTop: 8, color: '#ef4444' }} onClick={() => remove(i)}>Remove</button>}
+                    </Card>
+                );
+            })}
+            {!readOnly && (
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {Object.entries(CAL_KIND_LABEL).map(([k, label]) => (
+                        <button key={k} type="button" className="dte-tb dte-add" onClick={() => add(k)}><Icon name="plus" size={14} /> Add {label.toLowerCase()}</button>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+}
 
 function Header({ node, kindLabel, title, icon, onSelect }) {
     const m = typeMeta(icon);
@@ -408,7 +553,7 @@ function SuiteEditor({ node, model, catalog, edit, onSelect }) {
                         <TextInput value={s.name} label="Name" onCommit={(v) => edit((o, m, ix) => renameSuite(ix, o[ID], v ?? ''))} />
                     </Field>
                     <RetryFields obj={s} edit={edit} hint="Extra attempts of the whole suite after FAIL/ERROR" />
-                    <RequiresField obj={s} edit={edit} what="suite (when any of its tests is selected)" />
+                    <RequiresField obj={s} edit={edit} model={model} what="suite (when any of its tests is selected)" />
                 </Grid>
             </Card>
             <Card title="Setup / cleanup">
@@ -477,7 +622,7 @@ function TestCaseEditor({ node, model, catalog, edit, onSelect }) {
                     <Check checked={t.infoonly} onChange={(v) => edit((o) => setOpt(o, 'infoonly', v, false))}>Info only (never fails)</Check>
                     <Check checked={t.skip} onChange={(v) => edit((o) => setOpt(o, 'skip', v, false))}>Skip by default</Check>
                 </div>
-                <Grid><RetryFields obj={t} edit={edit} /><RequiresField obj={t} edit={edit} what="test" /></Grid>
+                <Grid><RetryFields obj={t} edit={edit} /><RequiresField obj={t} edit={edit} model={model} what="test" /></Grid>
             </Card>
             <Card title="Attributes" extra="italic rows are inherited; ⤓ overrides one here">
                 <AttrTable attr={t.attr} inherited={inheritedAttrs(model, node.key)} onChange={(v) => edit((o) => setOpt(o, 'attr', v))} />
@@ -525,7 +670,7 @@ function ProgramEditor({ node, model, catalog, edit, onSelect }) {
                             onChange={(v) => edit((o) => setOpt(o, 'require_serial_number', v === '' ? undefined : v === 'true'))} />
                     </Field>
                     <RetryFields obj={p} edit={edit} hint="Extra attempts of the whole program" />
-                    <RequiresField obj={p} edit={edit} what="program" />
+                    <RequiresField obj={p} edit={edit} model={model} what="program" />
                     <div style={{ gridColumn: '1 / -1' }}>
                         <Check checked={p.admin_only} onChange={(v) => edit((o) => setOpt(o, 'admin_only', v, false))}>Admin only — operators cannot select this program</Check>
                     </div>

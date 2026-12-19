@@ -57,6 +57,7 @@ Some tests ask for an action (for example connecting a cable or entering a value
 |---|---|
 | PASS | The value is within its limits (and for a full run, all required tests executed and passed). |
 | INCOMPLETE | No test failed, errored, or aborted, but an administrator modified skip selections before running; not a full acceptance pass. |
+| INVALID | The run was started, through an administrator override, while a calibration or self-test it requires was not valid; it can never count as a pass. |
 | FAIL | The value is outside its limits. |
 | ERROR | The test could not be completed (for example an instrument did not answer). |
 | SKIPPED | The test was not run (cleared by an administrator, disabled by configuration, or skipped after an earlier failure). |

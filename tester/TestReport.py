@@ -82,6 +82,7 @@ class TestReport:
         'FAIL':     {'color': '#ef4444', 'bg': 'rgba(239,68,68,0.15)',    'border': 'rgba(239,68,68,0.3)'},
         'ERROR':      {'color': '#f59e0b', 'bg': 'rgba(245,158,11,0.15)',   'border': 'rgba(245,158,11,0.3)'},
         'INCOMPLETE': {'color': '#f97316', 'bg': 'rgba(249,115,22,0.15)',   'border': 'rgba(249,115,22,0.3)'},
+        'INVALID':    {'color': '#e11d48', 'bg': 'rgba(225,29,72,0.15)',    'border': 'rgba(225,29,72,0.35)'},
         'INFOONLY':   {'color': '#60a5fa', 'bg': 'rgba(96,165,250,0.15)',   'border': 'rgba(96,165,250,0.3)'},
         'SKIPPED':  {'color': '#64748b', 'bg': 'rgba(100,116,139,0.15)', 'border': 'rgba(100,116,139,0.3)'},
         'ABORTED':  {'color': '#a78bfa', 'bg': 'rgba(167,139,250,0.15)', 'border': 'rgba(167,139,250,0.3)'},
@@ -683,6 +684,9 @@ class TestReport:
                 "Program Attributes",
                 [(str(k), str(v)) for k, v in self.run.program_attr.items()],
             ))
+        cal_rows = self._calibration_panel_rows()
+        if cal_rows:
+            extra_panels.append(("Calibration and Self-test", cal_rows))
         metadata = self._public_metadata()
         if metadata:
             extra_panels.append((
@@ -690,7 +694,7 @@ class TestReport:
                 [(str(k), self._metadata_value_str(v)) for k, v in metadata.items()],
             ))
         for title_ex, rows_ex in extra_panels:
-            cols_ex = 2 if len(rows_ex) > 2 else 1
+            cols_ex = 1 if title_ex.startswith("Calibration") else (2 if len(rows_ex) > 2 else 1)
             story.extend([
                 Spacer(1, 3 * mm),
                 info_panel(title_ex, rows_ex, panel_width=content_width, columns=cols_ex),
@@ -891,6 +895,7 @@ class TestReport:
             "FAIL": "#dc2626",
             "ERROR": "#d97706",
             "INCOMPLETE": "#ea580c",
+            "INVALID": "#be123c",
             "INFOONLY": "#2563eb",
             "SKIPPED": "#64748b",
             "ABORTED": "#7c3aed",
@@ -903,6 +908,7 @@ class TestReport:
             "FAIL": "#fef2f2",
             "ERROR": "#fffbeb",
             "INCOMPLETE": "#fff7ed",
+            "INVALID": "#fff1f2",
             "INFOONLY": "#eff6ff",
             "SKIPPED": "#f1f5f9",
             "ABORTED": "#f5f3ff",
@@ -1427,6 +1433,80 @@ class TestReport:
         )
         return f'<div class="card"><div class="card-title">Test Station</div>{items}</div>'
 
+    # ------------------------------------------------------ calibration section
+
+    def _calibration_items(self) -> list:
+        return list(((getattr(self.run, 'calibrations', None) or {}).get('items')) or [])
+
+    @staticmethod
+    def _cal_remaining(item) -> str:
+        parts = []
+        days = item.get('days_remaining')
+        if days is not None:
+            parts.append(f"{days:.1f} days" if days >= 0 else f"expired {abs(days):.1f} days ago")
+        if item.get('runs_remaining') is not None:
+            parts.append(f"{item['runs_remaining']} runs")
+        return ', '.join(parts) or '-'
+
+    def _calibration_status_line(self) -> str:
+        cal = getattr(self.run, 'calibrations', None) or {}
+        if not cal:
+            return ''
+        if cal.get('invalid'):
+            ov = cal.get('override') or {}
+            names = ', '.join(b.get('name', b.get('id', '')) for b in ov.get('blockers', []))
+            return (f"INVALID: run made with invalid calibration ({names}). "
+                    f"Override by {ov.get('by', '')}: {ov.get('reason', '')}")
+        if cal.get('required'):
+            return "All required calibrations were valid at run start"
+        return "This program requires no calibration"
+
+    def _calibration_panel_rows(self) -> list:
+        items = self._calibration_items()
+        if not items and not (getattr(self.run, 'calibrations', None) or {}):
+            return []
+        rows = [("Status", self._calibration_status_line())]
+        for it in items:
+            label = f"{it.get('name', it.get('id', ''))}{' (required)' if it.get('required') else ''}"
+            last = f"run #{it['last_pass_run_id']} passed {str(it.get('last_pass_at', ''))[:16]}" \
+                if it.get('last_pass_run_id') else 'never passed'
+            until = f", valid until {str(it['valid_until'])[:16]}" if it.get('valid_until') else ''
+            rows.append((label, f"{it.get('state_label', it.get('state', ''))} - {last}{until} "
+                                f"- remaining {self._cal_remaining(it)}"))
+        return rows
+
+    def _generate_calibration_html(self):
+        cal = getattr(self.run, 'calibrations', None) or {}
+        items = self._calibration_items()
+        if not cal:
+            return ''
+        e = lambda v: html_escape(str(v if v not in (None, '') else '-'))
+        rows = ''
+        for it in items:
+            run_id = it.get('last_pass_run_id')
+            run_cell = f'<a href="/show_report/{int(run_id)}">#{int(run_id)}</a>' if run_id else '-'
+            state = it.get('state', '')
+            color = {'ok': '#10b981', 'due_soon': '#d97706'}.get(state, '#ef4444')
+            rows += (
+                f'<tr><td>{e(it.get("name", it.get("id")))}</td><td>{e(it.get("kind_label", it.get("kind")))}</td>'
+                f'<td>{"Yes" if it.get("required") else "No"}</td>'
+                f'<td style="color:{color};font-weight:600">{e(it.get("state_label", state))}</td>'
+                f'<td>{run_cell}</td><td>{e(str(it.get("last_pass_at", ""))[:16])}</td>'
+                f'<td>{e(str(it.get("valid_until", ""))[:16])}</td><td>{e(self._cal_remaining(it))}</td></tr>'
+            )
+        invalid = cal.get('invalid')
+        banner_style = ('color:#e11d48;font-weight:600' if invalid else 'color:var(--text-secondary, #526077)')
+        return (
+            '<div class="card">'
+            '<div class="card-title">Calibration and Self-test</div>'
+            f'<p style="margin:0 0 8px;{banner_style}">{html_escape(self._calibration_status_line())}</p>'
+            + ('<div class="table-wrapper"><table class="attr-table">'
+               '<thead><tr><th>Item</th><th>Kind</th><th>Required</th><th>State</th><th>Last pass run</th>'
+               '<th>Passed</th><th>Valid until</th><th>Remaining</th></tr></thead>'
+               f'<tbody>{rows}</tbody></table></div>' if rows else '')
+            + '</div>'
+        )
+
     @staticmethod
     def _metadata_value_str(value):
         if isinstance(value, str):
@@ -1828,6 +1908,7 @@ html[data-theme="dark"] .company-logo{background:rgba(255,255,255,0.95);padding:
         stopped_html = self._generate_stopped_html()
         station_html = self._generate_station_html(tester_ver, fw_ver)
         metadata_html = self._generate_metadata_html()
+        calibration_html = self._generate_calibration_html()
 
         css = self._get_css()
 
@@ -1933,6 +2014,9 @@ html[data-theme="dark"] .company-logo{background:rgba(255,255,255,0.95);padding:
 
             # Attributes
             f'{attrs_html}\n'
+
+            # Calibration state at run start
+            f'{calibration_html}\n'
 
             # Run metadata
             f'{metadata_html}\n'

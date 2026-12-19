@@ -146,7 +146,10 @@ class CalibrationStatus:
     last_result: str = ''
     runs_since: int = 0
     valid_until: str = ''
+    days_remaining: float | None = None   # days until expiry (negative once expired)
     runs_remaining: int | None = None
+    valid_days: float | None = None
+    valid_runs: int | None = None
     reason: str = ''
 
     @property
@@ -160,6 +163,8 @@ class CalibrationStatus:
             parts.append(f"run #{self.last_pass_run_id} passed {self.last_pass_at[:16]}")
         if self.valid_until:
             parts.append(f"valid until {self.valid_until[:16]}")
+        if self.days_remaining is not None and self.days_remaining >= 0:
+            parts.append(f"{self.days_remaining:.1f} days left")
         if self.runs_remaining is not None:
             parts.append(f"{self.runs_remaining} runs left")
         return ' · '.join(parts)
@@ -200,7 +205,8 @@ def evaluate(defn: CalibrationDef, runs: list[dict], count_runs_since: Callable[
     ``count_runs_since(start)`` returns the number of production runs on this
     station that started after *start* (a DB date string).
     """
-    st = CalibrationStatus(id=defn.id, name=defn.name, kind=defn.kind, dut=defn.dut, program=defn.program)
+    st = CalibrationStatus(id=defn.id, name=defn.name, kind=defn.kind, dut=defn.dut, program=defn.program,
+                           valid_days=defn.valid_days, valid_runs=defn.valid_runs)
     completed = [r for r in runs if _result_name(r.get('result')) in (_PASS, *_FAILED_RESULTS)
                  and _parse_dt(r.get('end_date'))]
     if completed:
@@ -226,6 +232,7 @@ def evaluate(defn: CalibrationDef, runs: list[dict], count_runs_since: Callable[
     if defn.valid_days is not None:
         until = passed_at + timedelta(days=defn.valid_days)
         st.valid_until = until.strftime('%Y-%m-%d %H:%M:%S')
+        st.days_remaining = round((until - now).total_seconds() / 86400.0, 2)
         if now >= until:
             expired.append(f"expired on {st.valid_until[:16]}")
         elif defn.lead_days and now >= until - timedelta(days=defn.lead_days):

@@ -145,8 +145,13 @@ def test_production_refused_until_calibrations_pass(tester):
     run = _run(tester, "Production")
     assert run.run_id is not None
     stored = tester.db.get_run(run.run_id)
-    assert stored.metadata["calibration:dmm"].startswith("Valid · run #")
-    assert "calibration:selftest" in stored.metadata
+    cal = stored.calibrations
+    assert cal["invalid"] is False and cal["required"] == ["selftest", "dmm"]
+    items = {i["id"]: i for i in cal["items"]}
+    assert items["dmm"]["state"] == "ok" and items["dmm"]["required"] is True
+    assert items["dmm"]["last_pass_run_id"] == tester.calibration_status["dmm"].last_pass_run_id
+    assert 89 < items["dmm"]["days_remaining"] <= 90
+    assert stored.result.name == "PASS"
 
 
 def test_results_api_reads_last_passing_calibration(tester):
@@ -226,6 +231,8 @@ def test_state_changes_go_to_config_history(tester):
 
 def test_admin_override_allows_one_run_and_is_recorded(tester):
     tester.select_program("Production")
+    tester._test_execute_state_handler({"test_id": "Main_Uses DMM", "execute": False,
+                                        "type": "testcase", "suite": "Main"})
     tester._calibration_override_handler({"reason": ""})          # reason required
     assert tester._calibration_override is None
     tester._calibration_override_handler({"reason": "Cal lab closed, approved by QA"})
@@ -233,9 +240,13 @@ def test_admin_override_allows_one_run_and_is_recorded(tester):
     assert _history(tester, "calibration_override")
 
     run = _run(tester, "Production")
-    meta = tester.db.get_run(run.run_id).metadata
-    assert "Cal lab closed" in meta["calibration_override"]
-    assert meta["calibration:dmm"].startswith("Never done")
+    stored = tester.db.get_run(run.run_id)
+    cal = stored.calibrations
+    assert cal["invalid"] is True and "Cal lab closed" in cal["override"]["reason"]
+    assert {b["id"] for b in cal["override"]["blockers"]} == {"selftest"}
+    # all tests passed, but a run made with invalid calibration can never PASS
+    assert all(r.result.name == "PASS" for r in stored.test_results if r.role == "testcase" and r.name == "Plain")
+    assert stored.result.name == "INVALID"
     assert _history(tester, "calibration_override_used")
 
     tester.serial_number = "SN-3"
@@ -269,7 +280,7 @@ def test_no_calibrations_behaves_as_before(headless_tester):
     headless_tester.serial_number = "SN"
     headless_tester.run()
     headless_tester.wait_for_test_end()
-    assert "calibration_override" not in headless_tester.db.get_run(headless_tester.test_run.run_id).metadata
+    assert headless_tester.db.get_run(headless_tester.test_run.run_id).calibrations == {}
 
 
 def test_reload_picks_up_new_calibration_rules(tester):
@@ -307,3 +318,23 @@ def test_unticking_dependent_test_in_ui_clears_the_block(tester):
     tester._test_execute_state_handler({"test_id": "Main_Uses DMM", "execute": False,
                                         "type": "testcase", "suite": "Main"})
     assert tester.state["tester"]["calibration"]["blocking"] == []
+
+
+def test_report_shows_calibration_state_and_invalid(tester):
+    from tester.TestReport import TestReport
+    _run(tester, "Self-test", serial="")
+    cal = _run(tester, "DMM Cal", serial="")
+    run = tester.db.get_run(_run(tester, "Production").run_id)
+    html = TestReport(run, config=tester.config).generate()
+    assert "Calibration and Self-test" in html and "All required calibrations were valid" in html
+    assert f'href="/show_report/{cal.run_id}"' in html
+    assert TestReport(run, config=tester.config).generate_pdf().startswith(b"%PDF")
+
+    tester._calibration_clock = lambda: datetime.now() + timedelta(days=95)
+    tester.refresh_calibrations()
+    tester.select_program("Production")
+    tester._calibration_override_handler({"reason": "QA waiver 17"})
+    bad = tester.db.get_run(_run(tester, "Production", serial="SN-9").run_id)
+    html = TestReport(bad, config=tester.config).generate()
+    assert "INVALID: run made with invalid calibration" in html and "QA waiver 17" in html
+    assert TestReport(bad, config=tester.config).generate_pdf().startswith(b"%PDF")

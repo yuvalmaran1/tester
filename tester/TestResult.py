@@ -9,6 +9,7 @@ class TestResult(ABC):
     class TestEval(Enum):
         def __str__(self):
             return self.name
+        INVALID = 5      # run would have passed, but a required calibration was not valid
         INCOMPLETE = 4
         SKIPPED = 3
         INFOONLY = 2

@@ -40,6 +40,7 @@ class TestRun:
         self.aborted_by = ''          # operator who pressed Stop
         self.lock_status = ''         # 'locked' | 'unlocked' | 'drifted' ('' for legacy runs)
         self.lock_details = {}        # locked_by, locked_at, note, deviations
+        self.calibrations = {}        # {'items': [...], 'invalid': bool, 'override': {...}|None}
 
     def start(self):
         self.start_date = datetime.now(tz=None)
@@ -89,6 +90,10 @@ class TestRun:
             self.result = TestResult.TestEval.PASS
         else:
             self.result = TestResult.TestEval.UNKNOWN
+        # A run made while a required calibration was not valid (admin override) can never pass
+        if (self.calibrations or {}).get('invalid') and self.result in (
+                TestResult.TestEval.PASS, TestResult.TestEval.INCOMPLETE):
+            self.result = TestResult.TestEval.INVALID
 
     @staticmethod
     def from_dict(d, tests):
@@ -132,5 +137,6 @@ class TestRun:
             setattr(run, key, d.get(key) or '')
         run.metadata = d.get('metadata') or {}
         run.lock_details = d.get('lock_details') or {}
+        run.calibrations = d.get('calibrations') or {}
 
         return run

@@ -145,6 +145,9 @@ class TesterIf:
         self.calibration_override_handler = None
         self.get_calibrations_handler = None
         self.get_calibration_results_handler = None
+        self.get_maintenance_log_handler = None
+        self.add_maintenance_entry_handler = None
+        self.maintenance_report_handler = None
         self.register_request('connect', self._connect_handler)
         self.register_request('disconnect', self._disconnect_handler)
         self.register_request(TesterRequest.StartRun.value, self._start_run_handler)
@@ -200,6 +203,7 @@ class TesterIf:
         self._add_endpoint(endpoint='/dut-editor', endpoint_name='/dut-editor', handler=self.dut_editor_handler)
         self._add_endpoint(endpoint='/station-settings', endpoint_name='/station-settings', handler=self.station_settings_handler)
         self._add_endpoint(endpoint='/station-lock', endpoint_name='/station-lock', handler=self.station_lock_handler)
+        self._add_endpoint(endpoint='/maintenance', endpoint_name='/maintenance', handler=self.maintenance_page_handler)
         self._add_endpoint(endpoint='/controls', endpoint_name='/controls', handler=self.controls_handler)
         self._add_endpoint(endpoint='/manifest.json', endpoint_name='/manifest.json', handler=self.manifest_handler)
         self._add_endpoint(endpoint='/favicon.ico', endpoint_name='/favicon.ico', handler=self.favicon_handler)
@@ -236,6 +240,9 @@ class TesterIf:
         self._add_endpoint(endpoint='/api/admin/db-backup', endpoint_name='/api/admin/db-backup', methods=['GET'], handler=self._download_db_backup_endpoint)
         self._add_endpoint(endpoint='/api/calibrations', endpoint_name='/api/calibrations', methods=['GET'], handler=self._get_calibrations_endpoint)
         self._add_endpoint(endpoint='/api/calibrations/<cal_id>/results', endpoint_name='/api/calibrations/results', methods=['GET'], handler=self._get_calibration_results_endpoint)
+        self._add_endpoint(endpoint='/api/maintenance/log', endpoint_name='/api/maintenance/log', methods=['GET'], handler=self._get_maintenance_log_endpoint)
+        self._add_endpoint(endpoint='/api/maintenance/entries', endpoint_name='/api/maintenance/entries', methods=['POST'], handler=self._add_maintenance_entry_endpoint)
+        self._add_endpoint(endpoint='/api/maintenance/report.pdf', endpoint_name='/api/maintenance/report', methods=['GET'], handler=self._maintenance_report_endpoint)
         self._add_endpoint(endpoint='/api/app/shutdown', endpoint_name='/api/app/shutdown', methods=['POST'], handler=self._shutdown_app_endpoint)
 
     def _add_endpoint(self, endpoint=None, endpoint_name=None, handler=None, methods=None):
@@ -275,6 +282,9 @@ class TesterIf:
 
     def station_lock_handler(self):
         return render_template("station-lock.html")
+
+    def maintenance_page_handler(self):
+        return render_template("maintenance.html")
 
     def controls_handler(self):
         return render_template("controls.html")
@@ -341,6 +351,29 @@ class TesterIf:
             return self._json_response({"error": "Not configured"}, 503)
         payload, status = self.get_calibration_results_handler(cal_id)
         return self._json_response(payload, status)
+
+    def _get_maintenance_log_endpoint(self):
+        if not self.get_maintenance_log_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        payload, status = self.get_maintenance_log_handler(dict(request.args))
+        return self._json_response(payload, status)
+
+    def _add_maintenance_entry_endpoint(self):
+        if not self.add_maintenance_entry_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        payload, status = self.add_maintenance_entry_handler(request.get_json(silent=True) or {})
+        return self._json_response(payload, status)
+
+    def _maintenance_report_endpoint(self):
+        if not self.maintenance_report_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        payload, extra = self.maintenance_report_handler(dict(request.args))
+        if isinstance(payload, dict):
+            return self._json_response(payload, extra)
+        resp = Response(payload, mimetype='application/pdf')
+        disposition = 'attachment' if request.args.get('download') else 'inline'
+        resp.headers['Content-Disposition'] = f'{disposition}; filename="{extra}"'
+        return resp
 
     def _get_sync_status_endpoint(self):
         if not self.get_sync_status_handler:
