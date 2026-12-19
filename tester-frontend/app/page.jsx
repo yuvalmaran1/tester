@@ -32,6 +32,7 @@ import Image from 'next/image';
 import * as React from 'react';
 import LogModal from './components/LogModal';
 import TestDialog from './components/TestDialog';
+import CalibrationPanel from './components/CalibrationPanel';
 import RunKindBadge from './components/RunKindBadge';
 import TestResultRow from './components/TestResultRow';
 import { useConnection } from './contexts/ConnectionContext';
@@ -302,6 +303,9 @@ export default function Home() {
         !_.get(activeProgram, 'has_sn_generator', false));
     const activeKind = runKindOf(_.get(activeProgram, 'kind'));
     const snMissing = !running && needsSerial && !serialNumber;
+    const calibration = _.get(tester, 'calibration', null);
+    const calBlocked = !running && (calibration?.blocking?.length > 0) && !calibration?.override;
+    const userIsAdmin = _.get(tester, 'operator.role') === 'admin';
 
     const hasAttr = Object.keys(
         _.get(activeProgram, 'attr_schema.properties', {})
@@ -351,7 +355,7 @@ export default function Home() {
                             <div className="relative group">
                                 <button
                                     onClick={runProgram}
-                                    disabled={stopping || snMissing}
+                                    disabled={stopping || snMissing || calBlocked}
                                     className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all duration-200 disabled:opacity-40"
                                     style={running
                                         ? { backgroundColor: 'rgba(239,68,68,0.12)', color: '#f87171', border: '1px solid rgba(239,68,68,0.35)' }
@@ -363,10 +367,10 @@ export default function Home() {
                                         : <><span>▶</span> Run</>
                                     }
                                 </button>
-                                {snMissing && (
+                                {(snMissing || calBlocked) && (
                                     <div className="absolute bottom-full right-0 mb-1.5 px-2 py-1 rounded text-xs whitespace-nowrap pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity"
                                         style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--fail)', border: '1px solid rgba(239,68,68,0.3)' }}>
-                                        Serial number required
+                                        {snMissing ? 'Serial number required' : 'Required calibration not valid'}
                                     </div>
                                 )}
                             </div>
@@ -504,6 +508,8 @@ export default function Home() {
                             />
                         </div>
                     )}
+
+                    <CalibrationPanel calibration={calibration} isAdmin={userIsAdmin} running={running} />
 
                     {/* Row 3: Stats */}
                     <div className="flex items-center gap-3 flex-wrap">

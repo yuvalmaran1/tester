@@ -131,6 +131,7 @@ class StateManagerMixin:
             "manual_controls": self._visible_manual_controls(),
             "station_lock": getattr(self, "station_lock_state", None),
             "system_info": self.system_info() if hasattr(self, "system_info") else None,
+            "calibration": self.calibration_snapshot() if hasattr(self, "calibration_snapshot") else None,
         }
         if emit:
             self._emit_coalesced(TesterRequest.Tester.value, 'tester')

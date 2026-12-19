@@ -41,5 +41,6 @@ class TestResultFactory:
 
         result = self.tr_dict[d['result_type']](config=cfg, value=value, comment=comment, suite=suite)
         result.result = TestResult.TestEval[d['result']]
+        result.role = d.get('role') or 'testcase'
         result.date = datetime.strptime(d['date'], '%Y-%m-%d %H:%M:%S.%f')
         return result

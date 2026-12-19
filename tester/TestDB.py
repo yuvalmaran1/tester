@@ -101,6 +101,20 @@ class TestDB:
     def list_config_history(self, station_id: str | None = None, limit: int = 100) -> list:
         return self.db.list_config_history(station_id=station_id, limit=limit)
 
+    # ── Calibration validity ──────────────────────────────────────────────────
+
+    def get_program_runs(self, dut: str, program: str, station_id: str, limit: int = 50) -> list:
+        return self.db.get_program_runs(dut, program, station_id, limit)
+
+    def count_runs_since(self, since: str, station_id: str, kinds=('production',)) -> int:
+        return self.db.count_runs_since(since, station_id, kinds)
+
+    def get_calibration_states(self, station_id: str) -> dict:
+        return self.db.get_calibration_states(station_id)
+
+    def set_calibration_state(self, station_id: str, cal_id: str, state: str, last_pass_run_id) -> None:
+        self.db.set_calibration_state(station_id, cal_id, state, last_pass_run_id)
+
     def backup_to(self, dest_path: str) -> str:
         if not hasattr(self.db, 'backup_to'):
             raise NotImplementedError("Online file backup is only supported for SQLite databases")

@@ -34,6 +34,13 @@
         }
       }
     },
+    "calibrations": {
+      "type": "array",
+      "description": "Station calibrations, self-tests and reference verifications: what performs each and how long it stays valid.",
+      "items": {
+        "$ref": "#/$defs/calibration"
+      }
+    },
     "duts": {
       "type": "array",
       "minItems": 1,
@@ -44,6 +51,30 @@
     }
   },
   "$defs": {
+    "requires": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true,
+      "description": "Ids of calibrations (duts.json 'calibrations') that must be valid on this station to run this item. Requirements bubble up: a program needs its own, those of its suites with selected test cases, and those of its selected test cases."
+    },
+    "calibration": {
+      "type": "object",
+      "required": ["id", "dut", "program"],
+      "additionalProperties": false,
+      "anyOf": [{"required": ["valid_days"]}, {"required": ["valid_runs"]}],
+      "properties": {
+        "id": {"type": "string", "minLength": 1, "description": "Unique id used in 'requires' and by the Calibrations API."},
+        "name": {"type": "string", "description": "Display name (defaults to the id)."},
+        "description": {"type": "string"},
+        "kind": {"type": "string", "enum": ["calibration", "self_test", "verification"], "default": "calibration", "description": "Calibration, self-test or reference verification; must match the performing program's kind."},
+        "dut": {"type": "string", "minLength": 1, "description": "DUT that holds the program performing this calibration."},
+        "program": {"type": "string", "minLength": 1, "description": "Program that performs this calibration. Its last passing run on this station defines validity; its results are what the Calibrations API returns."},
+        "valid_days": {"type": "number", "minimum": 0, "description": "Days the calibration stays valid after its last passing run."},
+        "valid_runs": {"type": "integer", "minimum": 0, "description": "Production runs on this station the calibration stays valid for after its last passing run."},
+        "lead_days": {"type": "number", "minimum": 0, "description": "Days before expiry at which it is shown as due soon."},
+        "lead_runs": {"type": "integer", "minimum": 0, "description": "Remaining runs at which it is shown as due soon."}
+      }
+    },
     "suitePathRef": {
       "type": "object",
       "required": ["path"],
@@ -184,6 +215,9 @@
         },
         "sn_generator": {
           "$ref": "#/$defs/snGenerator"
+        },
+        "requires": {
+          "$ref": "#/$defs/requires"
         },
         "retry": {
           "type": "integer",

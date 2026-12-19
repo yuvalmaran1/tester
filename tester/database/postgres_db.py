@@ -27,6 +27,8 @@ class PostgreSQLDatabase(DatabaseInterface):
     STATION_LOCKS_COLS_DEF = "station_id TEXT PRIMARY KEY, locked BOOLEAN NOT NULL DEFAULT FALSE, locked_by TEXT, locked_at TEXT, note TEXT, manifest TEXT, last_seen_manifest TEXT"
     CONFIG_HISTORY_TABLE = "config_history"
     CONFIG_HISTORY_COLS_DEF = "id SERIAL PRIMARY KEY, timestamp TEXT NOT NULL, station_id TEXT, operator TEXT, event_type TEXT NOT NULL, summary TEXT, details TEXT"
+    CALIBRATION_STATE_TABLE = "calibration_state"
+    CALIBRATION_STATE_COLS_DEF = "station_id TEXT NOT NULL, cal_id TEXT NOT NULL, state TEXT, last_pass_run_id INTEGER, updated_at TEXT, PRIMARY KEY (station_id, cal_id)"
 
     def __init__(self, config_string: str):
         """Initialize PostgreSQL database connection.
@@ -100,6 +102,7 @@ class PostgreSQLDatabase(DatabaseInterface):
                 # Create station locks and configuration audit history tables
                 cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.STATION_LOCKS_TABLE}({self.STATION_LOCKS_COLS_DEF})')
                 cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.CONFIG_HISTORY_TABLE}({self.CONFIG_HISTORY_COLS_DEF})')
+                cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.CALIBRATION_STATE_TABLE}({self.CALIBRATION_STATE_COLS_DEF})')
 
                 def col_exists(table, col):
                     cursor.execute(f"""
@@ -427,6 +430,53 @@ class PostgreSQLDatabase(DatabaseInterface):
         try:
             with conn.cursor() as cursor:
                 cursor.execute(f'TRUNCATE {self.RESULT_TABLE}, {self.RUNS_TABLE} RESTART IDENTITY')
+                conn.commit()
+        finally:
+            self._return_connection(conn)
+
+    # ── Calibration validity ────────────────────────────────────────────────
+
+    def _calib_fetch(self, sql: str, params: tuple):
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(sql, params)
+                return cursor.fetchall()
+        finally:
+            self._return_connection(conn)
+
+    def get_program_runs(self, dut: str, program: str, station_id: str, limit: int = 50) -> list:
+        """Newest-first summaries (run_id, start_date, end_date, result) of one program's runs on a station."""
+        rows = self._calib_fetch(
+            f'SELECT run_id, start_date, end_date, result FROM {self.RUNS_TABLE} '
+            f'WHERE dut = %s AND program = %s AND station_id = %s ORDER BY run_id DESC LIMIT %s',
+            (dut, program, station_id, int(limit)))
+        return [dict(zip(('run_id', 'start_date', 'end_date', 'result'), r)) for r in rows]
+
+    def count_runs_since(self, since: str, station_id: str, kinds=('production',)) -> int:
+        """Number of runs of the given kinds on a station that started after *since*."""
+        kinds = list(kinds)
+        rows = self._calib_fetch(
+            f"SELECT COUNT(*) FROM {self.RUNS_TABLE} WHERE station_id = %s AND start_date > %s "
+            f"AND COALESCE(NULLIF(run_kind, ''), 'production') IN ({','.join(['%s'] * len(kinds))})",
+            (station_id, since, *kinds))
+        return int(rows[0][0])
+
+    def get_calibration_states(self, station_id: str) -> dict:
+        rows = self._calib_fetch(
+            f'SELECT cal_id, state, last_pass_run_id, updated_at FROM {self.CALIBRATION_STATE_TABLE} '
+            f'WHERE station_id = %s', (station_id,))
+        return {r[0]: {'state': r[1], 'last_pass_run_id': r[2], 'updated_at': r[3]} for r in rows}
+
+    def set_calibration_state(self, station_id: str, cal_id: str, state: str, last_pass_run_id) -> None:
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    f'INSERT INTO {self.CALIBRATION_STATE_TABLE} (station_id, cal_id, state, last_pass_run_id, updated_at) '
+                    f'VALUES (%s, %s, %s, %s, %s) ON CONFLICT (station_id, cal_id) DO UPDATE SET '
+                    f'state = EXCLUDED.state, last_pass_run_id = EXCLUDED.last_pass_run_id, updated_at = EXCLUDED.updated_at',
+                    (station_id, cal_id, state, last_pass_run_id, datetime.now().isoformat(timespec='seconds')))
                 conn.commit()
         finally:
             self._return_connection(conn)

@@ -2,7 +2,7 @@ from typing import List
 from importlib import import_module, reload
 from .TestCase import TestCase
 from .TestResult import TestResult
-from .TestConfig import TestConfig, parse_retry
+from .TestConfig import TestConfig, parse_retry, _parse_requires
 
 class TestSuite:
     def __init__(self) -> None:
@@ -14,6 +14,7 @@ class TestSuite:
         self.attr = {}
         self.retry = 0          # extra attempts of the whole suite after a FAIL/ERROR
         self.retry_delay = 0.0
+        self.requires = []      # calibration ids needed when any of its test cases is selected
 
     def append_test(self, test: TestCase):
         self.testcases.append(test)
@@ -25,6 +26,7 @@ class TestSuite:
         s.attr = d.get('attr', {})
         s.retry = parse_retry(d.get('retry', 0))
         s.retry_delay = float(d.get('retry_delay', 0.0))
+        s.requires = _parse_requires(d.get('requires'), f"suite '{s.name}'")
 
         mod = import_module(d.get('module'))
         if debug_reload:

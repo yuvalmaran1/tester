@@ -258,6 +258,8 @@ class RunExecutorMixin:
             if self.active_program.needs_serial_input and not self.serial_number:
                 raise ValueError("serial number is required")
 
+            self._check_calibrations_for_run()
+
             self.running = True
         self.abort_run = False
         self.abort_reason = ''
@@ -309,6 +311,11 @@ class RunExecutorMixin:
             self.dialog.close()
             self.attachment.set_run(None)
             self.metadata.set_run(None)
+            self._run_calibration_override = None
+            try:
+                self.refresh_calibrations(emit=False)
+            except Exception as cal_exc:
+                self.logger.error(f"Failed to re-evaluate calibrations: {cal_exc}")
             try:
                 self._update_tester()
             except Exception as state_exc:
@@ -358,6 +365,7 @@ class RunExecutorMixin:
             'manifest_hash': lock_state.get('manifest_hash', ''),
         }
         self.metadata.set_run(self.test_run)
+        self._record_run_calibrations(self.test_run)
         cfg = getattr(self, 'config', None)
         st_cfg = getattr(self, 'station_config', None)
         duts_cfg = getattr(self, 'duts_configuration', None) or {}

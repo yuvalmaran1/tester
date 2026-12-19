@@ -164,6 +164,14 @@ The following fields are automatically recorded with every test run for ISO 9001
 
 New run columns go in `DatabaseInterface.RUN_TRACE_COLS` (auto-migrated in both backends); those that change during a run also go in `RUN_END_TRACE_COLS` so `update_run_end()` rewrites them.
 
+## Calibrations, self-tests and verifications
+
+- Declared in `duts.json` under top-level `calibrations` (`tester/Calibration.py`): `id`, `name`, `kind` (`calibration` | `self_test` | `verification`, must match the performing program's `kind`), `dut` + `program` that perform it, `valid_days` and/or `valid_runs`, optional `lead_days` / `lead_runs` (due soon).
+- Validity is computed from the last PASS run of that program **on this station** (`db.get_program_runs`); FAIL/ERROR after it → `failed`; `valid_runs` counts production runs since (`db.count_runs_since`). States: `ok`, `due_soon`, `expired`, `failed`, `unknown`.
+- `requires: [ids]` on programs, suites and test cases (`TestConfig.requires`, `TestSuite.requires`, `TestProgram.requires`); `required_calibrations(program)` bubbles them up from selected tests only. A program never blocks on the calibration it performs.
+- `CalibrationMixin` (`tester/CalibrationManager.py`): `refresh_calibrations()` (init, after each run, on reload, every `CALIBRATION_REFRESH_S`), state changes → `calibration_state` table + `config_history` (`calibration_state`). `run()` raises `CalibrationRequiredError` (a `PermissionError`; REST 403) via `_check_calibrations_for_run()`. Admin one-run override: socket `calibration_override` {reason} / {cancel}, recorded as `calibration_override` / `calibration_override_used` history and in run metadata. Each run stores `calibration:<id>` summaries in `runs.metadata`.
+- Results API for test code: `tester.TestUtil.Calibrations().get(id).value('Test name', suite=None)` — the ordinary test results of the last passing run. REST: `GET /api/calibrations`, `GET /api/calibrations/<id>/results`. State: `state.tester.calibration` (`calibration_snapshot()`, also for a future heartbeat). Tests: inject a clock with `tester._calibration_clock`.
+
 ## Station Configuration UI
 
 - `StationConfig` subclasses drive the Admin → Station Settings form via `model_json_schema()`; use `pydantic.Field(title=..., description=...)` and `SecretStr` for secrets. File helpers live in `tester/StationConfig.py`.

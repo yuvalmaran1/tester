@@ -64,6 +64,43 @@ class RunMetadata(metaclass=Singleton):
         with self._lock:
             self._station = {}
 
+class Calibrations(metaclass=Singleton):
+    """Read station calibration, self-test and verification results from test code.
+
+    Calibrations are declared in duts.json (``calibrations``); their results are the
+    ordinary test results of the last passing run of the calibration's program on
+    this station::
+
+        cal = Calibrations().get('dmm')          # CalibrationResults
+        gain = cal.value('Gain CH1')             # measured value of that test
+        offset = Calibrations().value('dmm', 'Offset CH1', suite='DC')
+        Calibrations().status('dmm').state       # 'ok', 'due_soon', 'expired', 'failed', 'unknown'
+
+    ``get()`` of a calibration that never passed returns an object with ``run_id``
+    None and no results; ``value()`` then raises KeyError unless a default is given.
+    """
+
+    def __init__(self):
+        self._provider = None
+
+    def set_provider(self, provider):
+        self._provider = provider
+
+    def _p(self):
+        if self._provider is None:
+            raise RuntimeError("no tester is running")
+        return self._provider
+
+    def get(self, cal_id: str):
+        return self._p().calibration_results(cal_id)
+
+    def value(self, cal_id: str, test_name: str, suite: str | None = None, default=KeyError):
+        return self.get(cal_id).value(test_name, suite=suite, default=default)
+
+    def status(self, cal_id: str):
+        return self._p().calibration_status_of(cal_id)
+
+
 class TestDialog(metaclass=Singleton):
 
     _MARKDOWN_IMAGE = re.compile(r'!\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))')

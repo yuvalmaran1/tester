@@ -11,4 +11,6 @@ from .TestReport import TestReport
 from .TesterConfig import TesterConfig
 from .StationConfig import StationConfig
 from .ManualControl import ManualControl, manual_action, manual_console, manual_reading
+from .Calibration import CalibrationRequiredError
+from .TestUtil import Calibrations, RunMetadata
 from .database import DatabaseFactory, DatabaseInterface, SQLiteDatabase, PostgreSQLDatabase

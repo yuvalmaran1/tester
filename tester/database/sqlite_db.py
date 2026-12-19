@@ -29,6 +29,8 @@ class SQLiteDatabase(DatabaseInterface):
     STATION_LOCKS_COLS_DEF = "station_id text primary key, locked integer not null default 0, locked_by text, locked_at text, note text, manifest text, last_seen_manifest text"
     CONFIG_HISTORY_TABLE = "config_history"
     CONFIG_HISTORY_COLS_DEF = "id integer primary key autoincrement, timestamp text not null, station_id text, operator text, event_type text not null, summary text, details text"
+    CALIBRATION_STATE_TABLE = "calibration_state"
+    CALIBRATION_STATE_COLS_DEF = "station_id text not null, cal_id text not null, state text, last_pass_run_id integer, updated_at text, primary key (station_id, cal_id)"
     SYNC_STATE_TABLE = "sync_state"
     SYNC_STATE_COLS_DEF = "entity_type text primary key, last_synced_id integer not null default 0, last_sync_at text, last_error text"
 
@@ -121,6 +123,7 @@ class SQLiteDatabase(DatabaseInterface):
             cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.STATION_LOCKS_TABLE}({self.STATION_LOCKS_COLS_DEF})')
             cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.CONFIG_HISTORY_TABLE}({self.CONFIG_HISTORY_COLS_DEF})')
             cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.SYNC_STATE_TABLE}({self.SYNC_STATE_COLS_DEF})')
+            cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.CALIBRATION_STATE_TABLE}({self.CALIBRATION_STATE_COLS_DEF})')
 
             cursor.execute(f"PRAGMA table_info({self.STATION_LOCKS_TABLE})")
             lock_columns = [column[1] for column in cursor.fetchall()]
@@ -408,6 +411,47 @@ class SQLiteDatabase(DatabaseInterface):
                 "DELETE FROM sqlite_sequence WHERE name IN (?, ?)",
                 (self.RESULT_TABLE, self.RUNS_TABLE),
             )
+            con.commit()
+
+    # ── Calibration validity ────────────────────────────────────────────────
+
+    def get_program_runs(self, dut: str, program: str, station_id: str, limit: int = 50) -> list:
+        """Newest-first summaries (run_id, start_date, end_date, result) of one program's runs on a station."""
+        with self._connect() as con:
+            cursor = con.cursor()
+            cursor.execute(
+                f'SELECT run_id, start_date, end_date, result FROM {self.RUNS_TABLE} '
+                f'WHERE dut = ? AND program = ? AND station_id = ? ORDER BY run_id DESC LIMIT ?',
+                (dut, program, station_id, int(limit)))
+            return [dict(zip(('run_id', 'start_date', 'end_date', 'result'), r)) for r in cursor.fetchall()]
+
+    def count_runs_since(self, since: str, station_id: str, kinds=('production',)) -> int:
+        """Number of runs of the given kinds on a station that started after *since*."""
+        kinds = list(kinds)
+        with self._connect() as con:
+            cursor = con.cursor()
+            cursor.execute(
+                f"SELECT COUNT(*) FROM {self.RUNS_TABLE} WHERE station_id = ? AND start_date > ? "
+                f"AND COALESCE(NULLIF(run_kind, ''), 'production') IN ({','.join('?' * len(kinds))})",
+                (station_id, since, *kinds))
+            return int(cursor.fetchone()[0])
+
+    def get_calibration_states(self, station_id: str) -> dict:
+        with self._connect() as con:
+            cursor = con.cursor()
+            cursor.execute(
+                f'SELECT cal_id, state, last_pass_run_id, updated_at FROM {self.CALIBRATION_STATE_TABLE} '
+                f'WHERE station_id = ?', (station_id,))
+            return {r[0]: {'state': r[1], 'last_pass_run_id': r[2], 'updated_at': r[3]} for r in cursor.fetchall()}
+
+    def set_calibration_state(self, station_id: str, cal_id: str, state: str, last_pass_run_id) -> None:
+        with self._connect() as con:
+            cursor = con.cursor()
+            cursor.execute(
+                f'INSERT INTO {self.CALIBRATION_STATE_TABLE} (station_id, cal_id, state, last_pass_run_id, updated_at) '
+                f'VALUES (?, ?, ?, ?, ?) ON CONFLICT(station_id, cal_id) DO UPDATE SET '
+                f'state = excluded.state, last_pass_run_id = excluded.last_pass_run_id, updated_at = excluded.updated_at',
+                (station_id, cal_id, state, last_pass_run_id, datetime.now().isoformat(timespec='seconds')))
             con.commit()
 
     def get_station_lock(self, station_id: str) -> dict | None:

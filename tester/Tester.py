@@ -40,11 +40,13 @@ from .DutConfig import (
 )
 from .RunExecutor import RunExecutorMixin
 from .StateManager import StateManagerMixin
+from .CalibrationManager import CalibrationMixin
+from .Calibration import CalibrationRequiredError, parse_calibrations
 from .Operator import hash_password, verify_password
 from .manual import MANUAL_FILE
 from .paths import app_path
 
-class Tester(RunExecutorMixin, StateManagerMixin, ABC):
+class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
     __metaclass__ = ABCMeta
     DEFAULT_REPORT_PATH = './report.html'
     ADMIN_DEFAULT_SERIAL_NUMBER = '0000'
@@ -78,6 +80,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         duts_doc = json.load(open(config.duts_file, 'r', encoding='utf-8-sig'))
         self.duts_configuration = duts_doc.get('configuration') or {}
         self.duts = self.populate_duts(duts_doc)
+        self._init_calibrations(duts_doc)
         with open(config.duts_file, 'rb') as _f:
             self.config_hash = hashlib.sha256(_f.read()).hexdigest()
         self.duts_path = pathlib.Path(config.duts_file).parent.resolve()
@@ -168,15 +171,20 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
         self.interface.init_upstream_handler = self._init_upstream_handler
         self.interface.download_db_backup_handler = self._download_db_backup_handler
         self.interface.shutdown_app_handler = self._shutdown_app_handler
+        self.interface.calibration_override_handler = self._calibration_override_handler
+        self.interface.get_calibrations_handler = self._get_calibrations_handler
+        self.interface.get_calibration_results_handler = self._get_calibration_results_handler
         self.upstream_sync = UpstreamSyncManager(self.db, self.station_config, self.station_id)
         if config.ui is True:
             self.upstream_sync.start_background()
         self.station_lock_state = None
         self._evaluate_station_lock(record_drift=True)
+        self.refresh_calibrations(emit=False)
         self._generate_state()
         self.select_dut(next(iter(self.duts)).name)
         self.select_program(next(iter(self.active_dut.programs)).name)
 
+        self._start_calibration_timer()
         if config.ui is True:
             self.interface.run()
 
@@ -381,7 +389,9 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
             dut_name = self.active_dut.name if self.active_dut else None
             program_name = self.active_program.name if self.active_program else None
             with open(self.config.duts_file, 'r', encoding='utf-8-sig') as config_file:
-                new_duts = self.populate_duts(json.load(config_file))
+                new_doc = json.load(config_file)
+            new_duts = self.populate_duts(copy.deepcopy(new_doc))
+            new_calibrations = parse_calibrations(new_doc)
             if not new_duts:
                 raise ValueError("DUT configuration must contain at least one DUT")
             with open(self.config.duts_file, 'rb') as config_file:
@@ -393,6 +403,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
                     f"selected '{selected_dut.name}'"
                 )
             self.duts = new_duts
+            self.calibrations = new_calibrations
+            self.refresh_calibrations(emit=False)
             self.config_hash = config_hash
             self.active_dut: Dut = None
             self.dut_setup: TestCase = None
@@ -506,7 +518,10 @@ class Tester(RunExecutorMixin, StateManagerMixin, ABC):
                 return {"code": 500, "data": f"Program {program} not found for DUT {dut}"}
 
             self._attr_handler(attr)
-            self.run()
+            try:
+                self.run()
+            except CalibrationRequiredError as exc:
+                return {"code": 403, "data": str(exc)}
             return {"code": 200, "data": f"Running DUT {dut} Program {program}"}
 
         elif cmd == 'stop':

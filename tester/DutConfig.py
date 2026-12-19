@@ -14,6 +14,7 @@ import pyjson5 as json
 from .StationConfig import write_json_file
 from .TestCase import TestCase
 from .TestProgram import RUN_KINDS
+from .Calibration import CalibrationDef
 
 # Marks a suite that is stored in its own file (a ``{"path": ...}`` entry in duts.json)
 FILE_KEY = '_file'
@@ -155,6 +156,56 @@ def _check_name(obj, path, kind, seen, errors):
     return name
 
 
+def _check_requires(obj, path, label, cal_ids, errors):
+    req = obj.get('requires')
+    if req is None:
+        return
+    if isinstance(req, str):
+        req = [req]
+    if not isinstance(req, list) or not all(isinstance(r, str) and r.strip() for r in req):
+        errors.append({'path': path + ['requires'], 'message': f"{label}: requires must be a list of calibration ids"})
+        return
+    for r in req:
+        if r.strip() not in cal_ids:
+            errors.append({'path': path + ['requires'],
+                           'message': f"{label} requires unknown calibration '{r}'"})
+
+
+def _check_calibrations(data, errors) -> set:
+    """Validate the top-level ``calibrations`` list; returns the declared ids."""
+    items = data.get('calibrations')
+    if items is None:
+        return set()
+    if not isinstance(items, list):
+        errors.append({'path': ['calibrations'], 'message': "calibrations must be a list"})
+        return set()
+    progs = {}
+    for dut in data.get('duts', []):
+        for prog in dut.get('programs', []) or []:
+            progs[(dut.get('name'), prog.get('name'))] = prog
+    ids = set()
+    for ci, item in enumerate(items):
+        cp = ['calibrations', ci]
+        try:
+            c = CalibrationDef.from_dict(item)
+        except ValueError as e:
+            errors.append({'path': cp, 'message': str(e)})
+            if isinstance(item, dict) and item.get('id'):
+                ids.add(str(item['id']).strip())
+            continue
+        if c.id in ids:
+            errors.append({'path': cp, 'message': f"Duplicate calibration id '{c.id}'"})
+        ids.add(c.id)
+        prog = progs.get((c.dut, c.program))
+        if prog is None:
+            errors.append({'path': cp, 'message': f"Calibration '{c.id}': program '{c.program}' "
+                                                  f"not found in DUT '{c.dut}'"})
+        elif (prog.get('kind') or 'production') != c.kind:
+            errors.append({'path': cp, 'message': f"Calibration '{c.id}' is a {c.kind} but program "
+                                                  f"'{c.program}' has kind '{prog.get('kind') or 'production'}'"})
+    return ids
+
+
 def validate_dut_config(data) -> list:
     """Check a duts.json structure; returns [{'path': [...], 'message': str}] (empty when valid).
 
@@ -165,6 +216,7 @@ def validate_dut_config(data) -> list:
     errors = []
     if not isinstance(data, dict) or not isinstance(data.get('duts'), list) or not data['duts']:
         return [{'path': [], 'message': 'The configuration must contain at least one DUT'}]
+    cal_ids = _check_calibrations(data, errors)
     dut_names = set()
     for di, dut in enumerate(data['duts']):
         p = ['duts', di]
@@ -183,6 +235,7 @@ def validate_dut_config(data) -> list:
                 if ts.get(hook):
                     _check_class(ts.get('module'), ts[hook], sp, f"Suite '{sname}' {hook}", errors)
             _check_retry(ts, sp, errors)
+            _check_requires(ts, sp, f"Suite '{sname}'", cal_ids, errors)
             for ti, tc in enumerate(ts.get('testcases', [])):
                 tp = sp + ['testcases', ti]
                 tname = str(tc.get('name', '') or '').strip()
@@ -198,6 +251,7 @@ def validate_dut_config(data) -> list:
                 if isinstance(lo, Number) and isinstance(hi, Number) and lo > hi:
                     errors.append({'path': tp, 'message': f"Test case '{tname}': min is greater than max"})
                 _check_retry(tc, tp, errors)
+                _check_requires(tc, tp, f"Test case '{tname}'", cal_ids, errors)
 
         programs = dut.get('programs', [])
         if not programs:
@@ -220,6 +274,7 @@ def validate_dut_config(data) -> list:
                 _check_class(sn.get('module'), sn.get('test'), pp + ['sn_generator'],
                              f"Program '{pname}' SN generator", errors)
             _check_retry(prog, pp, errors)
+            _check_requires(prog, pp, f"Program '{pname}'", cal_ids, errors)
             for ri, ref in enumerate(prog.get('testsuites', [])):
                 rp = pp + ['testsuites', ri]
                 target = _suite_ref_name(ref)

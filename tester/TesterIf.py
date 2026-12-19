@@ -36,6 +36,7 @@ class EndpointAction(object):
 
 class TesterRequest(Enum):
     GetState = "get_state"
+    CalibrationOverride = "calibration_override"
     State = "state"
     Tester = "tester"
     Log = "log"
@@ -141,10 +142,14 @@ class TesterIf:
         self.init_upstream_handler = None
         self.download_db_backup_handler = None
         self.shutdown_app_handler = None
+        self.calibration_override_handler = None
+        self.get_calibrations_handler = None
+        self.get_calibration_results_handler = None
         self.register_request('connect', self._connect_handler)
         self.register_request('disconnect', self._disconnect_handler)
         self.register_request(TesterRequest.StartRun.value, self._start_run_handler)
         self.register_request(TesterRequest.StopRun.value, self._stop_run_handler)
+        self.register_request(TesterRequest.CalibrationOverride.value, self._calibration_override_handler)
         self.register_request(TesterRequest.SetDut.value, self._set_dut_handler)
         self.register_request(TesterRequest.SetConfiguration.value, self._set_configuration_handler)
         self.register_request(TesterRequest.SetProgram.value, self._set_program_handler)
@@ -229,6 +234,8 @@ class TesterIf:
         self._add_endpoint(endpoint='/api/station/sync', endpoint_name='/api/station/sync_post', methods=['POST'], handler=self._trigger_sync_endpoint)
         self._add_endpoint(endpoint='/api/station/sync/init', endpoint_name='/api/station/sync_init', methods=['POST'], handler=self._init_upstream_endpoint)
         self._add_endpoint(endpoint='/api/admin/db-backup', endpoint_name='/api/admin/db-backup', methods=['GET'], handler=self._download_db_backup_endpoint)
+        self._add_endpoint(endpoint='/api/calibrations', endpoint_name='/api/calibrations', methods=['GET'], handler=self._get_calibrations_endpoint)
+        self._add_endpoint(endpoint='/api/calibrations/<cal_id>/results', endpoint_name='/api/calibrations/results', methods=['GET'], handler=self._get_calibration_results_endpoint)
         self._add_endpoint(endpoint='/api/app/shutdown', endpoint_name='/api/app/shutdown', methods=['POST'], handler=self._shutdown_app_endpoint)
 
     def _add_endpoint(self, endpoint=None, endpoint_name=None, handler=None, methods=None):
@@ -317,6 +324,22 @@ class TesterIf:
         except (TypeError, ValueError):
             limit = 100
         payload, status = self.get_config_history_handler(limit=max(1, min(500, limit)))
+        return self._json_response(payload, status)
+
+    def _calibration_override_handler(self, data=None):
+        if self.calibration_override_handler:
+            self.calibration_override_handler(data)
+
+    def _get_calibrations_endpoint(self):
+        if not self.get_calibrations_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        payload, status = self.get_calibrations_handler()
+        return self._json_response(payload, status)
+
+    def _get_calibration_results_endpoint(self, cal_id):
+        if not self.get_calibration_results_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        payload, status = self.get_calibration_results_handler(cal_id)
         return self._json_response(payload, status)
 
     def _get_sync_status_endpoint(self):

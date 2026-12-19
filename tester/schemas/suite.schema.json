@@ -41,6 +41,9 @@
       "type": "string",
       "description": "Optional PassFailTestCase class name in 'module' executed after the suite's test cases."
     },
+    "requires": {
+      "$ref": "#/$defs/requires"
+    },
     "retry": {
       "type": "integer",
       "minimum": 0,
@@ -67,6 +70,12 @@
     }
   },
   "$defs": {
+    "requires": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true,
+      "description": "Ids of calibrations (duts.json 'calibrations') that must be valid on this station to run this item. Requirements bubble up: a program needs its own, those of its suites with selected test cases, and those of its selected test cases."
+    },
     "tolerance": {
       "type": "object",
       "description": "Pass/fail limits evaluated according to the test case's result type.",
@@ -134,6 +143,9 @@
           "type": "boolean",
           "default": false,
           "description": "When true, the test case is skipped by default."
+        },
+        "requires": {
+          "$ref": "#/$defs/requires"
         },
         "retry": {
           "type": "integer",

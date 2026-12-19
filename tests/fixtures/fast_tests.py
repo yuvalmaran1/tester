@@ -116,3 +116,21 @@ class FlakyTest(PassFailTestCase):
         if FLAKY_CALLS[key] <= config.attr.get('fail_times', 0):
             return TestResult.TestEval.FAIL
         return TestResult.TestEval.PASS
+
+
+# ── Calibration fixtures ────────────────────────────────────────────────────
+
+from tester.TestResults.NumericTestResult import NumericTestCase  # noqa: E402
+from tester.TestUtil import Calibrations  # noqa: E402
+
+
+class CalGainMeasure(NumericTestCase):
+    """Calibration measurement: returns config.attr['gain'] (default 1.25)."""
+    def _execute(self, config: TestConfig, assets, run_data: dict):
+        return float(config.attr.get('gain', 1.25))
+
+
+class CalibrationReaderTest(NumericTestCase):
+    """Production test that reads the 'Gain' result of calibration 'dmm' through the API."""
+    def _execute(self, config: TestConfig, assets, run_data: dict):
+        return float(Calibrations().value('dmm', 'Gain'))

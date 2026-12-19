@@ -431,6 +431,39 @@ Every program has a `kind` that says what it is for. It is stored on each run as
 
 Maintenance programs (every kind except `production`) do not ask for a unit serial number. Set `"require_serial_number": true` to ask for one anyway (for example the serial of a reference unit), or `false` to stop a production program from asking. An `sn_generator` always takes precedence. Programs without `kind` behave exactly as before.
 
+### Calibrations, self-tests and verifications
+
+Declare each station calibration, self-test or reference verification in `duts.json`. Each is performed by an ordinary program of the matching `kind`, and stays valid for a number of days and/or production runs after its last passing run on the station:
+
+```jsonc
+"calibrations": [
+  { "id": "dmm", "name": "DMM calibration", "kind": "calibration",
+    "dut": "Station", "program": "DMM Calibration",
+    "valid_days": 90, "lead_days": 7 },
+  { "id": "selftest", "name": "Daily self-test", "kind": "self_test",
+    "dut": "Station", "program": "Self-test", "valid_days": 1 }
+]
+```
+
+Programs, test suites and test cases list what they need with `requires`. A program needs its own requirements, those of its suites that have a selected test case, and those of its selected test cases:
+
+```jsonc
+{ "name": "Production", "requires": ["selftest"], "testsuites": ["Main"] }
+{ "name": "Output voltage", "test": "VoutTest", "requires": ["dmm"] }
+```
+
+When a required calibration has expired, failed, or never passed on this station, the dashboard shows why and the run is refused (REST: `403`). Unticking the tests that need it lets the run start. An admin can override for one run with a reason; the override is recorded in the audit history and in the run's report. Every run records the state of the calibrations it used, and the dashboard shows calibrations that are due soon.
+
+Test code reads calibration results, which are the ordinary test results of the last passing calibration run:
+
+```python
+from tester.TestUtil import Calibrations
+
+gain = Calibrations().value('dmm', 'Gain CH1')          # measured value
+cal = Calibrations().get('dmm')                          # run_id, passed_at, result(), values()
+state = Calibrations().status('dmm').state               # ok, due_soon, expired, failed, unknown
+```
+
 ### Retry on failure
 
 Tests, suites and programs can be retried automatically when they end in `FAIL` or `ERROR`. `retry` is the number of **extra** attempts; `retry_delay` (seconds, optional) waits between attempts:

@@ -322,6 +322,17 @@ const RetryFields = ({ obj, edit, hint, placeholder }) => (
     </>
 );
 
+/** Calibration ids (duts.json `calibrations`) this item needs; edited as a comma-separated list. */
+const RequiresField = ({ obj, edit, what }) => (
+    <Field label="Requires calibrations" hint={`Ids from duts.json "calibrations" that must be valid to run this ${what}`} full>
+        <TextInput value={(obj.requires || []).join(', ')} label="Requires calibrations" placeholder="e.g. dmm, selftest"
+            onCommit={(v) => edit((o) => {
+                const ids = String(v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+                setOpt(o, 'requires', ids.length ? [...new Set(ids)] : undefined);
+            })} />
+    </Field>
+);
+
 function Header({ node, kindLabel, title, icon, onSelect }) {
     const m = typeMeta(icon);
     const crumbs = [];
@@ -397,6 +408,7 @@ function SuiteEditor({ node, model, catalog, edit, onSelect }) {
                         <TextInput value={s.name} label="Name" onCommit={(v) => edit((o, m, ix) => renameSuite(ix, o[ID], v ?? ''))} />
                     </Field>
                     <RetryFields obj={s} edit={edit} hint="Extra attempts of the whole suite after FAIL/ERROR" />
+                    <RequiresField obj={s} edit={edit} what="suite (when any of its tests is selected)" />
                 </Grid>
             </Card>
             <Card title="Setup / cleanup">
@@ -465,7 +477,7 @@ function TestCaseEditor({ node, model, catalog, edit, onSelect }) {
                     <Check checked={t.infoonly} onChange={(v) => edit((o) => setOpt(o, 'infoonly', v, false))}>Info only (never fails)</Check>
                     <Check checked={t.skip} onChange={(v) => edit((o) => setOpt(o, 'skip', v, false))}>Skip by default</Check>
                 </div>
-                <Grid><RetryFields obj={t} edit={edit} /></Grid>
+                <Grid><RetryFields obj={t} edit={edit} /><RequiresField obj={t} edit={edit} what="test" /></Grid>
             </Card>
             <Card title="Attributes" extra="italic rows are inherited; ⤓ overrides one here">
                 <AttrTable attr={t.attr} inherited={inheritedAttrs(model, node.key)} onChange={(v) => edit((o) => setOpt(o, 'attr', v))} />
@@ -513,6 +525,7 @@ function ProgramEditor({ node, model, catalog, edit, onSelect }) {
                             onChange={(v) => edit((o) => setOpt(o, 'require_serial_number', v === '' ? undefined : v === 'true'))} />
                     </Field>
                     <RetryFields obj={p} edit={edit} hint="Extra attempts of the whole program" />
+                    <RequiresField obj={p} edit={edit} what="program" />
                     <div style={{ gridColumn: '1 / -1' }}>
                         <Check checked={p.admin_only} onChange={(v) => edit((o) => setOpt(o, 'admin_only', v, false))}>Admin only — operators cannot select this program</Check>
                     </div>

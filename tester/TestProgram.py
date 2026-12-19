@@ -3,7 +3,7 @@ from typing import List
 from importlib import import_module, reload
 from .TestResult import TestResult
 from .TestCase import TestCase
-from .TestConfig import TestConfig, parse_retry
+from .TestConfig import TestConfig, parse_retry, _parse_requires
 from .TestSuite import TestSuite
 
 # What a program is for. Production runs test units; the others are station
@@ -46,6 +46,7 @@ class TestProgram:
         self.admin_only = False          # only operators with the admin role may select/run it
         self.kind = DEFAULT_RUN_KIND     # production | calibration | self_test | verification
         self.require_serial_number = None  # None = default for the kind (production only)
+        self.requires = []               # calibration ids this program always needs
         self.retry = 0                   # extra attempts of the whole program after a FAIL/ERROR
         self.retry_delay = 0.0
 
@@ -81,6 +82,7 @@ class TestProgram:
             p.require_serial_number = bool(d.get('require_serial_number'))
         p.retry = parse_retry(d.get('retry', 0))
         p.retry_delay = float(d.get('retry_delay', 0.0))
+        p.requires = _parse_requires(d.get('requires'), f"program '{p.name}'")
 
         sn_spec = d.get('sn_generator')
         if sn_spec:
