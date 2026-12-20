@@ -61,7 +61,12 @@ def test_station_lock_lifecycle_drift_deduplication_and_reports(make_tester, tmp
     tester.wait_for_test_end()
     locked_run = tester.db.get_run(tester.test_run.run_id)
     assert locked_run.lock_status == "locked"
-    assert "STATION SEAL VERIFIED" in TestReport(locked_run)._generate_html_string(None)
+    locked_report = TestReport(locked_run)
+    locked_html = locked_report._generate_html_string(None)
+    assert "STATION SEAL VERIFIED" not in locked_html
+    assert "Station lock" in locked_html and "note: Qualified Rev B" in locked_html
+    locked_pdf = " ".join(p.get_text() for p in pymupdf.open(stream=locked_report.generate_pdf(), filetype="pdf"))
+    assert "Station lock" in locked_pdf and "STATION SEAL VERIFIED" not in locked_pdf
 
     # Simulate external tampering of a Python file under the app directory
     app_dir = pathlib.Path(tester.config.duts_file).resolve().parent

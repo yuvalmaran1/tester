@@ -416,14 +416,15 @@ class SQLiteDatabase(DatabaseInterface):
     # ── Calibration validity ────────────────────────────────────────────────
 
     def get_program_runs(self, dut: str, program: str, station_id: str, limit: int = 50) -> list:
-        """Newest-first summaries (run_id, start_date, end_date, result) of one program's runs on a station."""
+        """Newest-first summaries (run_id, start_date, end_date, result, operator) of one program's runs on a station."""
         with self._connect() as con:
             cursor = con.cursor()
             cursor.execute(
-                f'SELECT run_id, start_date, end_date, result FROM {self.RUNS_TABLE} '
+                f'SELECT run_id, start_date, end_date, result, operator FROM {self.RUNS_TABLE} '
                 f'WHERE dut = ? AND program = ? AND station_id = ? ORDER BY run_id DESC LIMIT ?',
                 (dut, program, station_id, int(limit)))
-            return [dict(zip(('run_id', 'start_date', 'end_date', 'result'), r)) for r in cursor.fetchall()]
+            return [dict(zip(('run_id', 'start_date', 'end_date', 'result', 'operator'), r))
+                    for r in cursor.fetchall()]
 
     def count_runs_since(self, since: str, station_id: str, kinds=('production',)) -> int:
         """Number of runs of the given kinds on a station that started after *since*."""

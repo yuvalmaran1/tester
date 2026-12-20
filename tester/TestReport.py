@@ -642,31 +642,6 @@ class TestReport:
                 ]),
             )
             story.extend([banner, Spacer(1, 2.5 * mm)])
-        elif lock_status == "locked":
-            seal_style = ParagraphStyle(
-                "LockBannerGreen", parent=body_style, fontSize=7.8, leading=9.6,
-                textColor=colors.HexColor("#065f46"),
-            )
-            note = lock_details.get("note") or ""
-            note_part = f" · Note: {escape(note)}" if note else ""
-            seal = Table(
-                [[Paragraph(
-                    f"<b>STATION SEAL VERIFIED</b> — Locked by {escape(lock_details.get('locked_by') or 'admin')} "
-                    f"at {escape(lock_details.get('locked_at') or '-')} "
-                    f"(manifest {escape(lock_details.get('manifest_hash') or '-')}){note_part}",
-                    seal_style,
-                )]],
-                colWidths=[content_width],
-                style=TableStyle([
-                    ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#ecfdf5")),
-                    ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#059669")),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 3.5 * mm),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 3.5 * mm),
-                    ("TOPPADDING", (0, 0), (-1, -1), 1.6 * mm),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 1.6 * mm),
-                ]),
-            )
-            story.extend([seal, Spacer(1, 2.5 * mm)])
 
         story.extend([
             stats, Spacer(1, 3.5 * mm),
@@ -678,15 +653,16 @@ class TestReport:
         if stopped_panel is not None:
             story.extend([Spacer(1, 3 * mm), stopped_panel])
 
+        cal_panel = self._pdf_calibration_panel(paragraph, label_style, heading_style, body_style, content_width)
+        if cal_panel is not None:
+            story.extend([Spacer(1, 3 * mm), cal_panel])
+
         extra_panels = []
         if self.run.program_attr:
             extra_panels.append((
                 "Program Attributes",
                 [(str(k), str(v)) for k, v in self.run.program_attr.items()],
             ))
-        cal_rows = self._calibration_panel_rows()
-        if cal_rows:
-            extra_panels.append(("Calibration and Self-test", cal_rows))
         metadata = self._public_metadata()
         if metadata:
             extra_panels.append((
@@ -694,7 +670,7 @@ class TestReport:
                 [(str(k), self._metadata_value_str(v)) for k, v in metadata.items()],
             ))
         for title_ex, rows_ex in extra_panels:
-            cols_ex = 1 if title_ex.startswith("Calibration") else (2 if len(rows_ex) > 2 else 1)
+            cols_ex = 2 if len(rows_ex) > 2 else 1
             story.extend([
                 Spacer(1, 3 * mm),
                 info_panel(title_ex, rows_ex, panel_width=content_width, columns=cols_ex),
@@ -887,6 +863,63 @@ class TestReport:
             canvasmaker=_DemoOverlayCanvas,
         )
         return output.getvalue()
+
+    def _pdf_calibration_panel(self, paragraph, label_style, heading_style, body_style, width):
+        """PDF "Calibration and Self-test" panel: status line plus one row per calibration and the station lock."""
+        cal = getattr(self.run, 'calibrations', None) or {}
+        rows = self._qualification_rows()
+        if not cal and not rows:
+            return None
+        inner = width - 7 * mm
+        dash = lambda v: '-' if v in (None, '') else str(v)
+        small = ParagraphStyle("CalDetail", parent=body_style, fontSize=6.4, leading=7.8,
+                               textColor=colors.HexColor("#64748b"))
+
+        def badge(text, palette):
+            style = ParagraphStyle(f"CalBadge{text}", parent=label_style, fontName=self.PDF_FONT_BOLD,
+                                   fontSize=7.0, leading=8.6, alignment=TA_CENTER,
+                                   textColor=colors.HexColor(self._pdf_result_color(palette)))
+            return Table([[paragraph(text, style)]], colWidths=[19 * mm], style=TableStyle([
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor(self._pdf_result_background(palette))),
+                ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor(self._pdf_result_color(palette))),
+                ("LEFTPADDING", (0, 0), (-1, -1), 1), ("RIGHTPADDING", (0, 0), (-1, -1), 1),
+                ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
+            ]))
+
+        table_rows = [[paragraph(h.upper(), label_style) for h in
+                       ("Item", "Kind", "Required", "Result", "Run", "Date", "Operator", "Remaining")]]
+        for r in rows:
+            item = [paragraph(r['item'])] + ([paragraph(r['detail'], small)] if r['detail'] else [])
+            table_rows.append([
+                item, paragraph(dash(r['kind'])), paragraph(r['required']), badge(r['result'], r['palette']),
+                paragraph(f"#{r['run_id']}" if r['run_id'] else '-'), paragraph(dash(r['date'])),
+                paragraph(dash(r['operator'])), paragraph(dash(r['remaining'])),
+            ])
+        fixed = [19 * mm, 16 * mm, 21 * mm, 10 * mm, 27 * mm, 18 * mm, 26 * mm]
+        cal_table = Table(table_rows, colWidths=[inner - sum(fixed)] + fixed, repeatRows=1, style=TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 1 * mm),
+            ("TOPPADDING", (0, 0), (-1, -1), 0.7 * mm), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.7 * mm),
+            ("LINEBELOW", (0, 0), (-1, -1), 0.25, colors.HexColor("#e2e8f0")),
+        ]))
+        content = []
+        status = self._calibration_status_line()
+        if status:
+            status_style = ParagraphStyle(
+                "CalStatus", parent=body_style, fontSize=7.4, leading=9.2,
+                fontName=self.PDF_FONT_BOLD if cal.get('invalid') else body_style.fontName,
+                textColor=colors.HexColor("#be123c" if cal.get('invalid') else "#526077"))
+            content.append([paragraph(status, status_style)])
+        if rows:
+            content.append([cal_table])
+        return Table([[paragraph("CALIBRATION AND SELF-TEST", heading_style)]] + content,
+                     colWidths=[width], style=TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), colors.white),
+            ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#dbe3ef")),
+            ("LEFTPADDING", (0, 0), (-1, -1), 3.5 * mm), ("RIGHTPADDING", (0, 0), (-1, -1), 3.5 * mm),
+            ("TOPPADDING", (0, 0), (-1, -1), 0.6 * mm), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.8 * mm),
+            ("TOPPADDING", (0, 0), (-1, 0), 1.4 * mm), ("BOTTOMPADDING", (0, -1), (-1, -1), 1.8 * mm),
+        ]))
 
     @staticmethod
     def _pdf_result_color(result_name):
@@ -1351,18 +1384,6 @@ class TestReport:
                 'Even passing results must not be used for formal DUT acceptance.</div>'
                 '</div>\n'
             )
-        if lock_status == 'locked':
-            note = details.get('note') or ''
-            note_html = f' · Note: <em>{escape(note)}</em>' if note else ''
-            return (
-                '<div style="background:#ecfdf5;border:1px solid #059669;color:#065f46;'
-                'border-radius:8px;padding:.65rem 1rem;margin-bottom:1.25rem;font-size:.82rem">'
-                f'<strong>&#10003; STATION SEAL VERIFIED</strong> — Locked by '
-                f'<strong>{escape(details.get("locked_by") or "admin")}</strong> at '
-                f'{escape(details.get("locked_at") or "—")} '
-                f'(manifest <span class="text-mono">{escape(details.get("manifest_hash") or "—")}</span>)'
-                f'{note_html}</div>\n'
-            )
         return ''
 
     def _get_program_modification_indicator(self):
@@ -1438,6 +1459,21 @@ class TestReport:
     def _calibration_items(self) -> list:
         return list(((getattr(self.run, 'calibrations', None) or {}).get('items')) or [])
 
+    # Calibration state -> (result label, palette key used for its colours)
+    CAL_RESULTS = {
+        'ok': ('PASS', 'PASS'),
+        'due_soon': ('PASS', 'PASS'),
+        'expired': ('EXPIRED', 'FAIL'),
+        'failed': ('FAIL', 'FAIL'),
+        'unknown': ('NOT DONE', 'SKIPPED'),
+        'undeclared': ('UNDECLARED', 'FAIL'),
+    }
+    LOCK_RESULTS = {
+        'locked': ('PASS', 'PASS'),
+        'drifted': ('DRIFTED', 'FAIL'),
+        'unlocked': ('UNLOCKED', 'ERROR'),
+    }
+
     @staticmethod
     def _cal_remaining(item) -> str:
         parts = []
@@ -1446,6 +1482,8 @@ class TestReport:
             parts.append(f"{days:.1f} days" if days >= 0 else f"expired {abs(days):.1f} days ago")
         if item.get('runs_remaining') is not None:
             parts.append(f"{item['runs_remaining']} runs")
+        if parts and item.get('state') == 'due_soon':
+            parts.append('due soon')
         return ', '.join(parts) or '-'
 
     def _calibration_status_line(self) -> str:
@@ -1461,49 +1499,77 @@ class TestReport:
             return "All required calibrations were valid at run start"
         return "This program requires no calibration"
 
-    def _calibration_panel_rows(self) -> list:
-        items = self._calibration_items()
-        if not items and not (getattr(self.run, 'calibrations', None) or {}):
-            return []
-        rows = [("Status", self._calibration_status_line())]
-        for it in items:
-            label = f"{it.get('name', it.get('id', ''))}{' (required)' if it.get('required') else ''}"
-            last = f"run #{it['last_pass_run_id']} passed {str(it.get('last_pass_at', ''))[:16]}" \
-                if it.get('last_pass_run_id') else 'never passed'
-            until = f", valid until {str(it['valid_until'])[:16]}" if it.get('valid_until') else ''
-            rows.append((label, f"{it.get('state_label', it.get('state', ''))} - {last}{until} "
-                                f"- remaining {self._cal_remaining(it)}"))
+    def _qualification_rows(self) -> list:
+        """Rows of the "Calibration and Self-test" table: each calibration, then the station lock.
+
+        Each row: item, detail, kind, required, result, palette, run_id, date, operator, remaining.
+        """
+        rows = []
+        for it in self._calibration_items():
+            state = it.get('state', '')
+            result, palette = self.CAL_RESULTS.get(state, (str(state).upper() or 'UNKNOWN', 'UNKNOWN'))
+            rows.append({
+                'item': it.get('name', it.get('id', '')),
+                'detail': it.get('summary', '') if state == 'undeclared' else '',
+                'kind': it.get('kind_label', it.get('kind', '')),
+                'required': 'Yes' if it.get('required') else 'No',
+                'result': result, 'palette': palette,
+                'run_id': it.get('last_pass_run_id'),
+                'date': str(it.get('last_pass_at') or '')[:16],
+                'operator': it.get('last_pass_operator', ''),
+                'remaining': self._cal_remaining(it),
+            })
+        lock_status = getattr(self.run, 'lock_status', '') or ''
+        if lock_status in self.LOCK_RESULTS:
+            details = getattr(self.run, 'lock_details', None) or {}
+            result, palette = self.LOCK_RESULTS[lock_status]
+            detail = []
+            if details.get('manifest_hash'):
+                detail.append(f"manifest {details['manifest_hash']}")
+            if details.get('note'):
+                detail.append(f"note: {details['note']}")
+            if lock_status == 'drifted':
+                detail.extend(str(d) for d in details.get('deviations') or [])
+            locked = lock_status != 'unlocked'
+            rows.append({
+                'item': 'Station lock', 'detail': ' · '.join(detail), 'kind': 'Station seal',
+                'required': '-', 'result': result, 'palette': palette, 'run_id': None,
+                'date': str(details.get('locked_at') or '').replace('T', ' ')[:16] if locked else '',
+                'operator': details.get('locked_by', '') if locked else '',
+                'remaining': '-',
+            })
         return rows
 
     def _generate_calibration_html(self):
         cal = getattr(self.run, 'calibrations', None) or {}
-        items = self._calibration_items()
-        if not cal:
+        rows = self._qualification_rows()
+        if not cal and not rows:
             return ''
         e = lambda v: html_escape(str(v if v not in (None, '') else '-'))
-        rows = ''
-        for it in items:
-            run_id = it.get('last_pass_run_id')
-            run_cell = f'<a href="/show_report/{int(run_id)}">#{int(run_id)}</a>' if run_id else '-'
-            state = it.get('state', '')
-            color = {'ok': '#10b981', 'due_soon': '#d97706'}.get(state, '#ef4444')
-            rows += (
-                f'<tr><td>{e(it.get("name", it.get("id")))}</td><td>{e(it.get("kind_label", it.get("kind")))}</td>'
-                f'<td>{"Yes" if it.get("required") else "No"}</td>'
-                f'<td style="color:{color};font-weight:600">{e(it.get("state_label", state))}</td>'
-                f'<td>{run_cell}</td><td>{e(str(it.get("last_pass_at", ""))[:16])}</td>'
-                f'<td>{e(str(it.get("valid_until", ""))[:16])}</td><td>{e(self._cal_remaining(it))}</td></tr>'
+        body = ''
+        for r in rows:
+            run_cell = f'<a href="/show_report/{int(r["run_id"])}">#{int(r["run_id"])}</a>' if r['run_id'] else '-'
+            p = self._get_result_palette(r['palette'])
+            badge = (f'<span class="badge" style="color:{p["color"]};background:{p["bg"]};'
+                     f'border:1px solid {p["border"]}">{html_escape(r["result"])}</span>')
+            detail = (f'<div style="font-size:.75rem;color:var(--text-secondary, #526077)">'
+                      f'{html_escape(r["detail"])}</div>' if r['detail'] else '')
+            body += (
+                f'<tr><td>{e(r["item"])}{detail}</td><td>{e(r["kind"])}</td><td>{e(r["required"])}</td>'
+                f'<td class="text-center">{badge}</td><td>{run_cell}</td><td>{e(r["date"])}</td>'
+                f'<td>{e(r["operator"])}</td><td>{e(r["remaining"])}</td></tr>'
             )
-        invalid = cal.get('invalid')
-        banner_style = ('color:#e11d48;font-weight:600' if invalid else 'color:var(--text-secondary, #526077)')
+        status = self._calibration_status_line()
+        status_style = ('color:#e11d48;font-weight:600' if cal.get('invalid')
+                        else 'color:var(--text-secondary, #526077)')
         return (
             '<div class="card">'
             '<div class="card-title">Calibration and Self-test</div>'
-            f'<p style="margin:0 0 8px;{banner_style}">{html_escape(self._calibration_status_line())}</p>'
+            + (f'<p style="margin:0 0 8px;{status_style}">{html_escape(status)}</p>' if status else '')
             + ('<div class="table-wrapper"><table class="attr-table">'
-               '<thead><tr><th>Item</th><th>Kind</th><th>Required</th><th>State</th><th>Last pass run</th>'
-               '<th>Passed</th><th>Valid until</th><th>Remaining</th></tr></thead>'
-               f'<tbody>{rows}</tbody></table></div>' if rows else '')
+               '<thead><tr><th>Item</th><th>Kind</th><th>Required</th><th class="text-center">Result</th>'
+               '<th>Run</th><th>Date</th><th>Operator</th><th>Remaining</th></tr></thead>'
+               f'<tbody>{body}</tbody></table></div>' if body else '')
             + '</div>'
         )
 

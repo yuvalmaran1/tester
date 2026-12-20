@@ -142,6 +142,7 @@ class CalibrationStatus:
     state: str = STATE_UNKNOWN
     last_pass_run_id: int | None = None
     last_pass_at: str = ''
+    last_pass_operator: str = ''
     last_run_id: int | None = None
     last_result: str = ''
     runs_since: int = 0
@@ -226,6 +227,7 @@ def evaluate(defn: CalibrationDef, runs: list[dict], count_runs_since: Callable[
     passed_at = _parse_dt(last_pass.get('end_date'))
     st.last_pass_run_id = last_pass.get('run_id')
     st.last_pass_at = passed_at.strftime('%Y-%m-%d %H:%M:%S')
+    st.last_pass_operator = str(last_pass.get('operator') or '')
     st.runs_since = int(count_runs_since(str(last_pass.get('end_date'))) or 0)
 
     expired, due_soon = [], False

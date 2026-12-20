@@ -338,3 +338,24 @@ def test_report_shows_calibration_state_and_invalid(tester):
     html = TestReport(bad, config=tester.config).generate()
     assert "INVALID: run made with invalid calibration" in html and "QA waiver 17" in html
     assert TestReport(bad, config=tester.config).generate_pdf().startswith(b"%PDF")
+
+
+def test_report_calibration_table_rows_with_operator_and_lock(tester):
+    from tester.TestReport import TestReport
+    tester.current_operator = {"username": "tech1", "role": "admin"}
+    _run(tester, "Self-test", serial="")
+    cal = _run(tester, "DMM Cal", serial="")
+    run = tester.db.get_run(_run(tester, "Production").run_id)
+    run.lock_status = "locked"
+    run.lock_details = {"locked_by": "qa", "locked_at": "2026-12-20T09:49:26", "manifest_hash": "25b61bc1"}
+    rows = {r["item"]: r for r in TestReport(run, config=tester.config)._qualification_rows()}
+
+    dmm = rows["DMM calibration"]
+    assert (dmm["result"], dmm["run_id"], dmm["operator"]) == ("PASS", cal.run_id, "tech1")
+    assert dmm["date"] and dmm["remaining"] != "-"
+    lock = rows["Station lock"]
+    assert (lock["result"], lock["run_id"], lock["operator"], lock["remaining"]) == ("PASS", None, "qa", "-")
+    assert lock["date"] == "2026-12-20 09:49" and "manifest 25b61bc1" in lock["detail"]
+
+    html = TestReport(run, config=tester.config).generate()
+    assert "<th>Operator</th>" in html and "tech1" in html and "STATION SEAL VERIFIED" not in html
