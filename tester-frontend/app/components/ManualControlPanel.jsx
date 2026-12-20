@@ -252,12 +252,36 @@ function SevenSegmentDisplayPanel({
     const [busy, setBusy] = React.useState(false);
     const [outcome, setOutcome] = React.useState(null);
     const [localState, setLocalState] = React.useState(undefined);
+    const focusedFieldRef = React.useRef(null);
+    const lastSyncedRef = React.useRef({});
 
     React.useEffect(() => {
         setFormData(embeddedAction?.defaults || {});
         setOutcome(null);
         setLocalState(undefined);
+        lastSyncedRef.current = {};
     }, [controlId, embeddedAction?.name, embeddedAction?.defaults]);
+
+    // Sync embedded input fields from hardware readings (e.g. VSET1? / ISET1?)
+    // without overwriting a field the user is currently editing.
+    React.useEffect(() => {
+        const syncFields = display?.sync_fields;
+        if (!syncFields || !readingsData) return;
+        const updates = {};
+        for (const [fieldName, readingName] of Object.entries(syncFields)) {
+            if (focusedFieldRef.current === fieldName) continue;
+            const entry = readingsData[readingName];
+            if (entry && entry.ok && entry.value !== undefined && entry.value !== null) {
+                if (lastSyncedRef.current[fieldName] !== entry.value) {
+                    lastSyncedRef.current[fieldName] = entry.value;
+                    updates[fieldName] = entry.value;
+                }
+            }
+        }
+        if (Object.keys(updates).length > 0) {
+            setFormData((prev) => ({ ...(prev || {}), ...updates }));
+        }
+    }, [display?.sync_fields, readingsData]);
 
     const ui = embeddedAction?.ui || null;
     const liveStateEntry = ui?.state_reading && readingsData ? readingsData[ui.state_reading] : null;
@@ -485,6 +509,10 @@ function SevenSegmentDisplayPanel({
                                 label={prop.title || fieldName}
                                 value={formData?.[fieldName] ?? ''}
                                 disabled={disabled || busy}
+                                onFocus={() => { focusedFieldRef.current = fieldName; }}
+                                onBlur={() => {
+                                    if (focusedFieldRef.current === fieldName) focusedFieldRef.current = null;
+                                }}
                                 inputProps={{
                                     min: prop.minimum,
                                     max: prop.maximum,
@@ -1307,7 +1335,8 @@ export default function ManualControlPanel({ descriptor, disabled, disabledReaso
     const [readingsTimestamp, setReadingsTimestamp] = React.useState('');
     const [readingsBusy, setReadingsBusy] = React.useState(false);
     const [readingsError, setReadingsError] = React.useState('');
-    const [autoPoll, setAutoPoll] = React.useState(false);
+    const [autoPoll, setAutoPoll] = React.useState(() => Boolean(descriptor?.auto_poll));
+    const readingsInFlightRef = React.useRef(false);
 
     React.useEffect(() => {
         setSelectedGroup(groups.length > 1 ? groups[0] : '__all__');
@@ -1316,11 +1345,12 @@ export default function ManualControlPanel({ descriptor, disabled, disabledReaso
         setReadingsData({});
         setReadingsTimestamp('');
         setReadingsError('');
-        setAutoPoll(false);
-    }, [descriptor?.id, groups, actions.length]);
+        setAutoPoll(Boolean(descriptor?.auto_poll));
+    }, [descriptor?.id, descriptor?.auto_poll, groups, actions.length]);
 
     const fetchReadings = React.useCallback(async () => {
-        if (!descriptor?.id || !hasReadings || disabled) return;
+        if (!descriptor?.id || !hasReadings || disabled || readingsInFlightRef.current) return;
+        readingsInFlightRef.current = true;
         setReadingsBusy(true);
         setReadingsError('');
         try {
@@ -1337,6 +1367,7 @@ export default function ManualControlPanel({ descriptor, disabled, disabledReaso
         } catch (err) {
             setReadingsError(err?.message || 'Failed to read telemetry');
         } finally {
+            readingsInFlightRef.current = false;
             setReadingsBusy(false);
         }
     }, [descriptor?.id, hasReadings, disabled]);
