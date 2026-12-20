@@ -852,8 +852,6 @@ class TestReport:
         """PDF "Calibration and Self-test" panel: status line plus one row per calibration and the station lock."""
         cal = getattr(self.run, 'calibrations', None) or {}
         rows = self._qualification_rows()
-        if not cal and not rows:
-            return None
         return self.pdf_qualification_panel(rows, paragraph, label_style, heading_style, body_style, width,
                                             status=self._calibration_status_line(),
                                             status_alert=bool(cal.get('invalid')))
@@ -913,8 +911,6 @@ class TestReport:
             content.append([paragraph(status, status_style)])
         if rows:
             content.append([cal_table])
-        else:
-            content.append([paragraph("No calibrations or self-tests are declared for this station.", small)])
         return Table([[paragraph("CALIBRATION AND SELF-TEST", heading_style)]] + content,
                      colWidths=[width], style=TableStyle([
             ("BACKGROUND", (0, 0), (-1, -1), colors.white),
@@ -1476,6 +1472,7 @@ class TestReport:
         'drifted': ('DRIFTED', 'FAIL'),
         'unlocked': ('UNLOCKED', 'ERROR'),
     }
+    NO_CALIBRATION_REQUIRED = 'No Calibration Required'
 
     @staticmethod
     def _cal_remaining(item) -> str:
@@ -1491,8 +1488,6 @@ class TestReport:
 
     def _calibration_status_line(self) -> str:
         cal = getattr(self.run, 'calibrations', None) or {}
-        if not cal:
-            return ''
         if cal.get('invalid'):
             ov = cal.get('override') or {}
             names = ', '.join(b.get('name', b.get('id', '')) for b in ov.get('blockers', []))
@@ -1500,7 +1495,7 @@ class TestReport:
                     f"Override by {ov.get('by', '')}: {ov.get('reason', '')}")
         if cal.get('required'):
             return "All required calibrations were valid at run start"
-        return "This program requires no calibration"
+        return self.NO_CALIBRATION_REQUIRED
 
     def _qualification_rows(self) -> list:
         return self.qualification_rows(self._calibration_items(), getattr(self.run, 'lock_status', '') or '',
@@ -1551,8 +1546,6 @@ class TestReport:
     def _generate_calibration_html(self):
         cal = getattr(self.run, 'calibrations', None) or {}
         rows = self._qualification_rows()
-        if not cal and not rows:
-            return ''
         e = lambda v: html_escape(str(v if v not in (None, '') else '-'))
         body = ''
         for r in rows:

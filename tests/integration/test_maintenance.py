@@ -95,6 +95,8 @@ def test_rest_requires_login(make_tester):
 def test_pdf_without_calibrations(headless_tester):
     pdf, name = headless_tester._maintenance_report_handler({})
     assert pdf.startswith(b"%PDF") and name.endswith(".pdf")
+    pymupdf = pytest.importorskip("pymupdf")
+    assert "No Calibration Required" in " ".join(p.get_text() for p in pymupdf.open(stream=pdf, filetype="pdf"))
 
 
 def test_pdf_calibration_table_has_operator_and_lock_row(tester):

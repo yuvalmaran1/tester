@@ -29,6 +29,22 @@ def test_generate_pdf_returns_valid_pdf_document():
     assert b"BitstreamVeraSans" in pdf
 
 
+def test_reports_say_no_calibration_required_when_tester_has_none():
+    import pytest
+    pymupdf = pytest.importorskip("pymupdf")
+    run = Run(tester={"name": "Tester", "version": "1.0"},
+              dut={"name": "DUT", "description": "", "product_id": "P1", "image": ""},
+              program={"name": "Program", "description": ""})
+    run.start()
+    run.end()
+    assert run.calibrations == {}
+
+    html = Report(run)._generate_html_string(None)
+    assert "Calibration and Self-test" in html and "No Calibration Required" in html
+    pdf = pymupdf.open(stream=Report(run).generate_pdf(), filetype="pdf")
+    assert "No Calibration Required" in " ".join(p.get_text() for p in pdf)
+
+
 def test_pdf_header_draws_svg_company_logo(tmp_path):
     import pytest
     pymupdf = pytest.importorskip("pymupdf")

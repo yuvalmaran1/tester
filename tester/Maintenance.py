@@ -494,6 +494,7 @@ def render_pdf(*, entries: list[dict], calibrations: list[dict], station: dict, 
     story.append(TestReport.pdf_qualification_panel(
         TestReport.qualification_rows(calibrations, lock_status, lock_details),
         P, label_style, heading_style, body, content_width, show_required=False,
+        status='' if calibrations else TestReport.NO_CALIBRATION_REQUIRED,
     ))
 
     # Start Maintenance & Station Log on Page 2 cleanly
