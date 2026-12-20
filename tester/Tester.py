@@ -42,6 +42,7 @@ from .RunExecutor import RunExecutorMixin
 from .StateManager import StateManagerMixin
 from .CalibrationManager import CalibrationMixin
 from .Calibration import CalibrationRequiredError, parse_calibrations
+from . import Maintenance
 from .Operator import hash_password, verify_password
 from .manual import MANUAL_FILE
 from .paths import app_path
@@ -395,6 +396,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
                 new_doc = json.load(config_file)
             new_duts = self.populate_duts(copy.deepcopy(new_doc))
             new_calibrations = parse_calibrations(new_doc)
+            new_categories = Maintenance.parse_maintenance_categories(new_doc)
             if not new_duts:
                 raise ValueError("DUT configuration must contain at least one DUT")
             with open(self.config.duts_file, 'rb') as config_file:
@@ -407,6 +409,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
                 )
             self.duts = new_duts
             self.calibrations = new_calibrations
+            self._maintenance_categories = new_categories
             self.refresh_calibrations(emit=False)
             self.config_hash = config_hash
             self.active_dut: Dut = None

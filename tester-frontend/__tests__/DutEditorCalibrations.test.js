@@ -43,3 +43,16 @@ test('unused calibrations warn and backend paths map to the calibrations editor'
     expect(issues.some((i) => i.sev === 'warning' && i.key === CAL_KEY && /not required/.test(i.msg))).toBe(true);
     expect(keyForPath(fromConfig(c), ['calibrations', 0])).toBe(CAL_KEY);
 });
+
+test('maintenance categories round trip, and empty or duplicate names are errors', () => {
+    const c = config();
+    c.maintenance_categories = ['Cleaning', 'Pogo pins'];
+    expect(toConfig(fromConfig(c)).maintenance_categories).toEqual(['Cleaning', 'Pogo pins']);
+    expect(msgs(fromConfig(c)).filter((m) => /category/.test(m))).toEqual([]);
+
+    c.maintenance_categories = ['Cleaning', ' cleaning ', ''];
+    const m = msgs(fromConfig(c));
+    expect(m).toContain("CAL Duplicate maintenance category 'cleaning'");
+    expect(m).toContain('CAL Maintenance category without a name');
+    expect(keyForPath(fromConfig(c), ['maintenance_categories'])).toBe(CAL_KEY);
+});

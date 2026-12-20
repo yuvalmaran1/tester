@@ -47,11 +47,21 @@ def test_manual_entry_validation_and_corrections(tester):
     assert entries[first["id"]]["text"] == "Cleaned pogo bed"    # never edited
 
 
-def test_custom_categories_from_station_config(tester):
-    tester.station_config.maintenance_categories = ["Laser service"]
-    assert tester.maintenance_categories() == ["Laser service"]
-    assert tester.add_maintenance_entry({"category": "Laser service", "text": "Lens cleaned"})[1] == ""
-    assert tester.add_maintenance_entry({"category": "Cleaning", "text": "x"})[1]
+def test_categories_come_from_duts_json_not_station_config(make_tester):
+    t = make_tester(_duts(maintenance_categories=["Laser service", "Lens cleaning"]))
+    assert t.maintenance_categories() == ["Laser service", "Lens cleaning"]
+    assert t.add_maintenance_entry({"category": "Laser service", "text": "Lens cleaned"})[1] == ""
+    assert t.add_maintenance_entry({"category": "Cleaning", "text": "x"})[1]
+    assert not hasattr(t.station_config, "maintenance_categories")
+
+    assert make_tester(_duts()).maintenance_categories()[0] == "Fixture maintenance"   # built-in defaults
+
+
+def test_invalid_categories_are_reported_by_the_dut_editor_validation():
+    from tester.DutConfig import validate_dut_config
+    errs = validate_dut_config(_duts(maintenance_categories=["Cleaning", "cleaning"]))
+    assert {"path": ["maintenance_categories"],
+            "message": "maintenance_categories: duplicate category 'cleaning'"} in errs
 
 
 def test_rest_api_and_pdf(tester):

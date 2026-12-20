@@ -12,7 +12,6 @@ import threading
 from datetime import datetime
 
 from . import Maintenance
-from .StationConfig import DEFAULT_MAINTENANCE_CATEGORIES
 from .Calibration import (
     STATE_LABELS, CalibrationRequiredError, CalibrationResults, evaluate, parse_calibrations,
     required_calibrations,
@@ -27,6 +26,7 @@ class CalibrationMixin:
 
     def _init_calibrations(self, duts_doc: dict) -> None:
         self.calibrations = parse_calibrations(duts_doc)
+        self._maintenance_categories = Maintenance.parse_maintenance_categories(duts_doc)
         self.calibration_status: dict = {}
         self._calibration_override = None         # pending admin override for the next run
         self._run_calibration_override = None     # override consumed by the current run
@@ -235,8 +235,8 @@ class CalibrationMixin:
     # ── maintenance log ──────────────────────────────────────────────────────
 
     def maintenance_categories(self) -> list[str]:
-        cats = list(getattr(self.station_config, 'maintenance_categories', None) or [])
-        return cats or list(DEFAULT_MAINTENANCE_CATEGORIES)
+        """Categories for manual maintenance entries: duts.json ``maintenance_categories`` or the defaults."""
+        return list(getattr(self, '_maintenance_categories', None) or Maintenance.DEFAULT_MAINTENANCE_CATEGORIES)
 
     def maintenance_log(self, start: str = '', end: str = '', types=None, category: str = '') -> list[dict]:
         return Maintenance.build_log(self.db, self.station_id, start, end, types, category)

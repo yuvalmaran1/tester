@@ -501,5 +501,15 @@
             "lead_days": 1,
             "description": "Required by the Sensors suite (suite-level requires)."
         }
+    ],
+    "maintenance_categories": [
+        "Pogo pin replacement",
+        "Fixture cleaning",
+        "Instrument swap or repair",
+        "Reference sensor service",
+        "Golden unit replacement",
+        "Software or configuration",
+        "Downtime reason",
+        "Other"
     ]
 }

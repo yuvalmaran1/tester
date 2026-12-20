@@ -4,6 +4,14 @@
 export const ID = '__id';
 /** Pseudo selection key of the calibrations & self-tests editor. */
 export const CAL_KEY = '__calibrations__';
+
+// Used when duts.json has no `maintenance_categories`. Keep in sync with
+// tester/Maintenance.py DEFAULT_MAINTENANCE_CATEGORIES.
+export const DEFAULT_MAINTENANCE_CATEGORIES = [
+    'Fixture maintenance', 'Pogo pins or contacts', 'Cleaning', 'Instrument swap or repair',
+    'Component service or replacement', 'Cable or adapter replacement', 'Software or configuration',
+    'Calibration note', 'Downtime reason', 'Other',
+];
 export const FILE_KEY = '_file';
 
 let counter = 0;
@@ -498,6 +506,19 @@ export function validate(model, catalog) {
 const CAL_KINDS = ['calibration', 'self_test', 'verification'];
 
 function validateCalibrations(model, err, warn) {
+    const cats = model.maintenance_categories;
+    if (cats !== undefined) {
+        if (!Array.isArray(cats)) err(CAL_KEY, 'Maintenance categories must be a list');
+        else {
+            const seen = new Set();
+            cats.forEach((c) => {
+                const name = typeof c === 'string' ? c.trim() : '';
+                if (!name) err(CAL_KEY, 'Maintenance category without a name');
+                else if (seen.has(name.toLowerCase())) err(CAL_KEY, `Duplicate maintenance category '${name}'`);
+                seen.add(name.toLowerCase());
+            });
+        }
+    }
     const cals = model.calibrations || [];
     const ids = new Set();
     cals.forEach((c) => {
@@ -537,7 +558,7 @@ function validateCalibrations(model, err, warn) {
 export function keyForPath(model, path) {
     let cur = model;
     let key = null;
-    if ((path || [])[0] === 'calibrations') return CAL_KEY;
+    if (['calibrations', 'maintenance_categories'].includes((path || [])[0])) return CAL_KEY;
     for (const seg of path || []) {
         if (seg === 'sn_generator') return key ? `${key}:sn` : null;
         cur = cur?.[seg];

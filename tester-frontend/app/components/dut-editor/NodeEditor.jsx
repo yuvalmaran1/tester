@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { RUN_KINDS, RUN_KIND_LABELS } from '../../runKinds';
 import { Icon, typeMeta } from './icons';
 import {
-    FILE_KEY, ID, inheritedAttrs, renameSuite, resultType, suiteUsage, testModule,
+    DEFAULT_MAINTENANCE_CATEGORIES, FILE_KEY, ID, inheritedAttrs, renameSuite, resultType, suiteUsage, testModule,
 } from './treeModel';
 
 // ── field widgets ───────────────────────────────────────────────────────────
@@ -474,6 +474,65 @@ export function CalibrationsEditor({ model, issues, readOnly, onChange }) {
                     ))}
                 </div>
             )}
+            <MaintenanceCategories model={model} readOnly={readOnly} onChange={onChange} />
+        </div>
+    );
+}
+
+/** Editor for the top-level `maintenance_categories` list (manual maintenance log entries). */
+function MaintenanceCategories({ model, readOnly, onChange }) {
+    const [draft, setDraft] = useState('');
+    const custom = Array.isArray(model.maintenance_categories);
+    const cats = custom ? model.maintenance_categories : DEFAULT_MAINTENANCE_CATEGORIES;
+    const set = (fn) => { if (!readOnly) onChange((m) => { fn(m); }); };
+    const edit = (fn) => set((m) => { fn(m.maintenance_categories); });
+    const addDraft = () => {
+        const name = draft.trim();
+        if (!name) return;
+        edit((arr) => { arr.push(name); });
+        setDraft('');
+    };
+    return (
+        <div style={{ marginTop: '1.5rem' }}>
+            <Card title="Maintenance log categories" extra={custom ? `${cats.length} defined here` : 'built-in defaults'}>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 10 }}>
+                    Operators pick one when adding a manual entry to the maintenance log. Kept in duts.json so every station offers the same list.
+                </div>
+                {!custom && (
+                    <>
+                        <Note>Using the built-in categories: {cats.join(' · ')}</Note>
+                        {!readOnly && (
+                            <button type="button" className="dte-tb dte-add" onClick={() => set((m) => { m.maintenance_categories = [...DEFAULT_MAINTENANCE_CATEGORIES]; })}>
+                                <Icon name="plus" size={14} /> Customize the list
+                            </button>
+                        )}
+                    </>
+                )}
+                {custom && (
+                    <>
+                        {cats.map((c, i) => (
+                            <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
+                                <div style={{ flex: 1 }}>
+                                    <TextInput value={c} label={`Category ${i + 1}`} onCommit={(v) => edit((arr) => { arr[i] = String(v ?? '').trim(); })} />
+                                </div>
+                                {!readOnly && (
+                                    <button type="button" className="dte-link" style={{ color: '#ef4444' }} aria-label={`Remove category ${c}`}
+                                        onClick={() => edit((arr) => { arr.splice(i, 1); })}>Remove</button>
+                                )}
+                            </div>
+                        ))}
+                        {!readOnly && (
+                            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
+                                <input className="dte-input" style={{ flex: 1, minWidth: 180 }} value={draft} placeholder="New category"
+                                    aria-label="New maintenance category" onChange={(e) => setDraft(e.target.value)}
+                                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addDraft(); } }} />
+                                <button type="button" className="dte-tb dte-add" onClick={addDraft}><Icon name="plus" size={14} /> Add category</button>
+                                <button type="button" className="dte-link" onClick={() => set((m) => { delete m.maintenance_categories; })}>Use built-in defaults</button>
+                            </div>
+                        )}
+                    </>
+                )}
+            </Card>
         </div>
     );
 }

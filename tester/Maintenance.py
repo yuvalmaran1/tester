@@ -60,6 +60,35 @@ TYPE_LABELS = {
 KIND_LABELS = {'calibration': 'Calibration', 'self_test': 'Self-test', 'verification': 'Verification'}
 MAX_TEXT = 2000
 
+# Used when duts.json has no top-level ``maintenance_categories`` list.
+DEFAULT_MAINTENANCE_CATEGORIES = (
+    'Fixture maintenance', 'Pogo pins or contacts', 'Cleaning', 'Instrument swap or repair',
+    'Component service or replacement', 'Cable or adapter replacement', 'Software or configuration',
+    'Calibration note', 'Downtime reason', 'Other',
+)
+
+
+def parse_maintenance_categories(doc: dict | None) -> list[str]:
+    """The ``maintenance_categories`` list of a duts.json document ([] when absent).
+
+    Kept in duts.json, not station.json, so every station of a tester offers the same categories.
+    """
+    items = (doc or {}).get('maintenance_categories')
+    if items is None:
+        return []
+    if not isinstance(items, list):
+        raise ValueError("'maintenance_categories' must be a list of names")
+    cats, seen = [], set()
+    for item in items:
+        name = item.strip() if isinstance(item, str) else ''
+        if not name:
+            raise ValueError("maintenance_categories: every category needs a name")
+        if name.lower() in seen:
+            raise ValueError(f"maintenance_categories: duplicate category '{name}'")
+        seen.add(name.lower())
+        cats.append(name)
+    return cats
+
 
 def _norm_time(value) -> str:
     """'YYYY-mm-dd HH:MM:SS' from a DB date string or ISO timestamp."""

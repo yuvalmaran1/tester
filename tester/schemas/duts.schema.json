@@ -41,6 +41,12 @@
         "$ref": "#/$defs/calibration"
       }
     },
+    "maintenance_categories": {
+      "type": "array",
+      "description": "Categories operators pick from when adding a manual maintenance log entry. Defined here so every station offers the same list; the built-in defaults are used when absent.",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true
+    },
     "duts": {
       "type": "array",
       "minItems": 1,

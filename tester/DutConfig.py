@@ -15,6 +15,7 @@ from .StationConfig import write_json_file
 from .TestCase import TestCase
 from .TestProgram import RUN_KINDS
 from .Calibration import CalibrationDef
+from .Maintenance import parse_maintenance_categories
 
 # Marks a suite that is stored in its own file (a ``{"path": ...}`` entry in duts.json)
 FILE_KEY = '_file'
@@ -217,6 +218,10 @@ def validate_dut_config(data) -> list:
     if not isinstance(data, dict) or not isinstance(data.get('duts'), list) or not data['duts']:
         return [{'path': [], 'message': 'The configuration must contain at least one DUT'}]
     cal_ids = _check_calibrations(data, errors)
+    try:
+        parse_maintenance_categories(data)
+    except ValueError as e:
+        errors.append({'path': ['maintenance_categories'], 'message': str(e)})
     dut_names = set()
     for di, dut in enumerate(data['duts']):
         p = ['duts', di]
