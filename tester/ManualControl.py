@@ -285,6 +285,7 @@ class ManualControl:
     icon: str = "tune"
     admin_only: bool = True
     poll_interval_s: float = 2.0
+    auto_poll: bool = False
     display: dict[str, Any] | None = None
 
     def __init__(
@@ -296,6 +297,7 @@ class ManualControl:
         icon: str | None = None,
         admin_only: bool | None = None,
         poll_interval_s: float | None = None,
+        auto_poll: bool | None = None,
         display: dict[str, Any] | None = None,
     ) -> None:
         if id is not None:
@@ -316,6 +318,8 @@ class ManualControl:
             self.admin_only = admin_only
         if poll_interval_s is not None:
             self.poll_interval_s = poll_interval_s
+        if auto_poll is not None:
+            self.auto_poll = auto_poll
         if display is not None:
             self.display = copy.deepcopy(display)
 
@@ -421,6 +425,7 @@ class ManualControl:
             "icon": self.icon,
             "admin_only": self.admin_only,
             "poll_interval_s": self.poll_interval_s,
+            "auto_poll": self.auto_poll,
             "groups": groups,
             "readings": readings_desc,
             "actions": actions_desc,
