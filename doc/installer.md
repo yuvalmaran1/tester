@@ -104,7 +104,7 @@ The manual contains:
 5. **Station settings**, generated from the `StationConfig` model: title, description, default and allowed values of every setting (secrets are not shown).
 6. Administration and troubleshooting chapters, including the data folder location.
 
-Write chapters in this markdown subset: `#`/`##`/`###` headings (each `#` starts a new page), paragraphs, `-` and `1.` lists, `**bold**`, `*italic*`, `` `code` ``, `> note` paragraphs, `|` tables and `![caption](image.png)` images (paths relative to the chapter file; PNG/JPG). Give `StationConfig` fields a `title` and `description` (`pydantic.Field`) so the settings table is readable.
+Write chapters in this markdown subset: `#`/`##`/`###` headings (each `#` starts a new page), paragraphs, `-` and `1.` lists, `**bold**`, `*italic*`, `` `code` ``, `> note` paragraphs, `|` tables and `![caption](image.png)` images (paths relative to the chapter file; PNG, JPG or SVG). Give `StationConfig` fields a `title` and `description` (`pydantic.Field`) so the settings table is readable.
 
 Build only the manual — for example to review it — with:
 

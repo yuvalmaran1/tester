@@ -29,6 +29,29 @@ def test_generate_pdf_returns_valid_pdf_document():
     assert b"BitstreamVeraSans" in pdf
 
 
+def test_pdf_header_draws_svg_company_logo(tmp_path):
+    import pytest
+    pymupdf = pytest.importorskip("pymupdf")
+    from tester.TesterConfig import TesterConfig
+
+    logo = tmp_path / "logo.svg"
+    logo.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="50">'
+                    '<rect width="200" height="50" fill="#ff0000"/></svg>', encoding="utf-8")
+    cfg = TesterConfig(db_config=":memory:", station_config_file="station.json", duts_file="duts.json",
+                       company_logo=str(logo))
+    run = Run(tester={"name": "Tester", "version": "1.0"},
+              dut={"name": "DUT", "description": "", "product_id": "P1", "image": ""},
+              program={"name": "Program", "description": ""})
+    run.start()
+    run.end()
+
+    page = pymupdf.open(stream=Report(run, config=cfg).generate_pdf(), filetype="pdf")[0]
+    red = [d["rect"] for d in page.get_drawings() if d.get("fill") == (1.0, 0.0, 0.0)]
+    assert red, "SVG logo not drawn"
+    # scaled into the 38 x 9.5 mm header box, keeping its 4:1 aspect ratio
+    assert abs(red[0].width / red[0].height - 4.0) < 0.05 and red[0].height <= 9.5 / 25.4 * 72 + 0.5
+
+
 def test_html_embeds_the_same_vera_font_family_as_pdf():
     css = Report._get_css()
 

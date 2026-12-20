@@ -6,6 +6,7 @@ import plotly.offline
 from collections import Counter
 from .TestRun import TestRun
 from .TestProgram import run_kind_label
+from .pdf_images import PdfLogo
 import pathlib
 from datetime import timedelta
 import tempfile
@@ -433,17 +434,7 @@ class TestReport:
         station_id_str = getattr(self.run, "station_id", "") or getattr(self.run, "hostname", "") or "-"
         company_name = info['company_name']
         company_logo_path = info['company_logo']
-        logo_reader = None
-        logo_draw_w = logo_draw_h = 0.0
-        if company_logo_path and os.path.isfile(company_logo_path) and not company_logo_path.lower().endswith('.svg'):
-            try:
-                logo_reader = ImageReader(company_logo_path)
-                lw, lh = logo_reader.getSize()
-                if lw and lh:
-                    scale = min((38 * mm) / lw, (9.5 * mm) / lh)
-                    logo_draw_w, logo_draw_h = lw * scale, lh * scale
-            except Exception:
-                logo_reader = None
+        logo = PdfLogo.load(company_logo_path, 38 * mm, 9.5 * mm)
         subtitle_parts = ["Test Execution Report"]
         if info['report_form_version']:
             subtitle_parts.append(f"Form Version {info['report_form_version']}")
@@ -783,17 +774,10 @@ class TestReport:
             header_h = 11.5 * mm
             header_line_y = header_top - header_h
             text_x = doc.leftMargin
-            if logo_reader is not None:
-                logo_y = header_line_y + (header_h - logo_draw_h) / 2.0 + 0.6 * mm
-                canvas.drawImage(
-                    logo_reader,
-                    doc.leftMargin,
-                    logo_y,
-                    width=logo_draw_w,
-                    height=logo_draw_h,
-                    mask="auto",
-                )
-                text_x = doc.leftMargin + logo_draw_w + 3.5 * mm
+            if logo is not None:
+                logo_y = header_line_y + (header_h - logo.height) / 2.0 + 0.6 * mm
+                logo.draw(canvas, doc.leftMargin, logo_y)
+                text_x = doc.leftMargin + logo.width + 3.5 * mm
 
             canvas.setFillColor(colors.HexColor("#111827"))
             canvas.setFont(self.PDF_FONT_BOLD, 11.5)

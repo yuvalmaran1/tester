@@ -14,7 +14,7 @@ cfg = TesterConfig(
 )
 ```
 
-With a company name, the sidebar shows the company name in bold and the tester name beneath it. The logo is drawn at 34×34 px (aspect ratio preserved), so a square image works best. A missing logo file falls back to the framework icon.
+With a company name, the sidebar shows the company name in bold and the tester name beneath it. The logo is drawn at 34×34 px (aspect ratio preserved), so a square image works best. A missing logo file falls back to the framework icon. The same logo heads the HTML and PDF run reports (SVG is drawn as vector graphics in the PDF through `svglib`).
 
 ## HTTPS
 

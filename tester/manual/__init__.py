@@ -32,6 +32,7 @@ from reportlab.platypus.tableofcontents import TableOfContents
 
 from . import content
 from ..TestProgram import run_kind_label
+from ..pdf_images import svg_drawing
 
 MANUAL_FILE = "user-manual.pdf"
 ACCENT = colors.HexColor("#4f46e5")
@@ -135,11 +136,20 @@ def _table(rows, styles, col_widths=None, header=True):
 def _image(path: Path, styles, caption="", max_w=TEXT_W, max_h=110 * mm, plain=False):
     if not path.is_file():
         return Paragraph(_text(f"[missing image: {path.name}]"), styles["small"])
+    if path.suffix.lower() == ".svg":
+        img = svg_drawing(str(path), max_w, max_h, upscale=False)
+        if img is None:
+            print(f"[tester.manual] warning: cannot read SVG image {path}", file=sys.stderr)
+            return Paragraph(_text(f"[unsupported image: {path.name}]"), styles["small"])
+        if plain:
+            return img
+        parts = [img] + ([Paragraph(_inline(caption), styles["caption"])] if caption else [])
+        return KeepTogether(parts + [Spacer(1, 4)])
     try:
         img = Image(str(path))
     except Exception as e:
-        # reportlab reads raster images only (PNG, JPG, GIF, BMP) — not SVG
-        print(f"[tester.manual] warning: cannot use image {path} ({type(e).__name__}); use PNG or JPG",
+        # reportlab reads raster images (PNG, JPG, GIF, BMP); SVG goes through svglib above
+        print(f"[tester.manual] warning: cannot use image {path} ({type(e).__name__}); use PNG, JPG or SVG",
               file=sys.stderr)
         return Paragraph(_text(f"[unsupported image: {path.name}]"), styles["small"])
     scale = min(max_w / img.imageWidth, max_h / img.imageHeight, 1.0)
