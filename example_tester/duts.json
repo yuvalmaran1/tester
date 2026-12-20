@@ -1,7 +1,7 @@
 {
     "duts": [
         {
-            "_comment": "Smart Sensor Board. Programs: Quick Sanity = Power + Firmware (pre-test screen, ~30 s); Full Production = all suites in sequence (complete factory test, ~3 min); Calibration Only = Sensors + Calibration (re-calibration jig, ~1 min). Attribute merge chain (later wins): TestCase defaults -> TestSuite.attr -> TestProgram.attr -> ts_attr override. 'module' holds DutSetup / DutCleanup.",
+            "_comment": "Smart Sensor Board. Programs: Quick Sanity = Power + Firmware (pre-test screen, ~30 s); Full Production = all suites in sequence (complete factory test, ~3 min); Calibration Only = Sensors + Calibration (re-calibration jig, ~1 min); Golden Unit Verification = weekly reference check (kind 'verification'). Station maintenance (top-level 'calibrations'): production needs a passing 'Daily Self-Test' (Test Station DUT) today, the PSU rail tests need 'PSU Calibration' (admin only) and the Sensors suite needs 'Golden Unit Verification' - run those first or untick the tests that need them. Attribute merge chain (later wins): TestCase defaults -> TestSuite.attr -> TestProgram.attr -> ts_attr override. 'module' holds DutSetup / DutCleanup.",
             "name": "Smart Sensor Board",
             "description": "Wi-Fi + BLE IoT sensor node with temperature/humidity sensors",
             "product_id": "SSB-001-A",
@@ -26,8 +26,11 @@
                                 "max": 3.366
                             },
                             "attr": {
-                                "rail": "3v3"
-                            }
+                                "rail": "3v3",
+                                "cal_test": "3.3 V Readback Offset"
+                            },
+                            "requires": ["psu_cal"],
+                            "_comment": "Needs a valid PSU calibration; VoltageRailTest subtracts the readback offset measured by it."
                         },
                         {
                             "name": "1.8 V Rail (PSU)",
@@ -39,8 +42,10 @@
                                 "max": 1.836
                             },
                             "attr": {
-                                "rail": "1v8"
-                            }
+                                "rail": "1v8",
+                                "cal_test": "1.8 V Readback Offset"
+                            },
+                            "requires": ["psu_cal"]
                         },
                         {
                             "name": "5 V Rail (PSU)",
@@ -52,8 +57,10 @@
                                 "max": 5.1
                             },
                             "attr": {
-                                "rail": "5v"
-                            }
+                                "rail": "5v",
+                                "cal_test": "5 V Readback Offset"
+                            },
+                            "requires": ["psu_cal"]
                         },
                         {
                             "name": "3.3 V Rail (DMM)",
@@ -155,6 +162,8 @@
                     "module": "tests.generic_tests",
                     "setup": "SuiteSetup",
                     "cleanup": "SuiteCleanup",
+                    "requires": ["golden_verify"],
+                    "_comment": "Sensor accuracy tests trust the reference sensor, so the whole suite needs a recent golden-unit verification.",
                     "testcases": [
                         {
                             "name": "Temperature Error (raw)",
@@ -272,12 +281,42 @@
                             "test": "VerifySerialNumberTest"
                         }
                     ]
+                },
+                {
+                    "_comment": "Run on the golden (reference) unit by the 'Golden Unit Verification' program. Tighter limits than production: the golden unit's sensor error is known to be small.",
+                    "name": "Golden Unit Check",
+                    "module": "tests.generic_tests",
+                    "setup": "SuiteSetup",
+                    "cleanup": "SuiteCleanup",
+                    "testcases": [
+                        {
+                            "name": "Golden Temperature Error",
+                            "module": "tests.sensor_tests",
+                            "test": "TemperatureErrorTest",
+                            "unit": "°C",
+                            "tolerance": {
+                                "min": -1.5,
+                                "max": 1.5
+                            }
+                        },
+                        {
+                            "name": "Golden Humidity Error",
+                            "module": "tests.sensor_tests",
+                            "test": "HumidityErrorTest",
+                            "unit": "%RH",
+                            "tolerance": {
+                                "min": -5.0,
+                                "max": 5.0
+                            }
+                        }
+                    ]
                 }
             ],
             "programs": [
                 {
                     "name": "Quick Sanity",
                     "description": "Fast pre-production screen: power and firmware only (~30 s)",
+                    "requires": ["self_test"],
                     "testsuites": [
                         "Power Rails",
                         "Firmware"
@@ -286,6 +325,7 @@
                 {
                     "name": "Full Production",
                     "description": "Complete factory test sequence including calibration and programming (~3 min)",
+                    "requires": ["self_test"],
                     "sn_generator": {
                         "module": "sn_generators",
                         "test": "IncrementalSNGenerator"
@@ -309,8 +349,157 @@
                         "Sensors",
                         "Calibration"
                     ]
+                },
+                {
+                    "_comment": "kind 'verification' performs the 'golden_verify' calibration. Maintenance programs do not ask for a serial number unless require_serial_number is true; here it records which golden unit was used.",
+                    "name": "Golden Unit Verification",
+                    "description": "Weekly check of the reference sensor against the golden unit (~10 s)",
+                    "kind": "verification",
+                    "require_serial_number": true,
+                    "default_serial_number": "SSB-GOLDEN-01",
+                    "testsuites": [
+                        "Golden Unit Check"
+                    ]
                 }
             ]
+        },
+        {
+            "_comment": "Pseudo-DUT for station maintenance: its programs test and calibrate the station itself rather than a product.",
+            "name": "Test Station",
+            "description": "Station self-test and instrument calibration",
+            "product_id": "STATION",
+            "module": "tests.station_tests",
+            "setup": "StationSetup",
+            "cleanup": "StationCleanup",
+            "testsuites": [
+                {
+                    "name": "Station Self-Test",
+                    "module": "tests.station_tests",
+                    "testcases": [
+                        {
+                            "name": "PSU Output (DMM)",
+                            "test": "PsuOutputCheck",
+                            "unit": "V",
+                            "tolerance": {
+                                "min": 4.95,
+                                "max": 5.05
+                            }
+                        },
+                        {
+                            "name": "DMM Zero",
+                            "test": "DmmZeroCheck",
+                            "unit": "mV",
+                            "tolerance": {
+                                "min": -1.0,
+                                "max": 1.0
+                            }
+                        },
+                        {
+                            "name": "Fixture Contacts",
+                            "test": "FixtureContactCheck",
+                            "retry": 2,
+                            "retry_delay": 0.5,
+                            "_comment": "Pogo pins can need a second touch: retried up to 2 more times before failing."
+                        }
+                    ]
+                },
+                {
+                    "name": "PSU Calibration",
+                    "module": "tests.station_tests",
+                    "testcases": [
+                        {
+                            "name": "3.3 V Readback Offset",
+                            "test": "PsuReadbackOffsetTest",
+                            "unit": "V",
+                            "tolerance": {
+                                "min": -0.05,
+                                "max": 0.05
+                            },
+                            "attr": {
+                                "rail": "3v3"
+                            }
+                        },
+                        {
+                            "name": "1.8 V Readback Offset",
+                            "test": "PsuReadbackOffsetTest",
+                            "unit": "V",
+                            "tolerance": {
+                                "min": -0.05,
+                                "max": 0.05
+                            },
+                            "attr": {
+                                "rail": "1v8"
+                            }
+                        },
+                        {
+                            "name": "5 V Readback Offset",
+                            "test": "PsuReadbackOffsetTest",
+                            "unit": "V",
+                            "tolerance": {
+                                "min": -0.05,
+                                "max": 0.05
+                            },
+                            "attr": {
+                                "rail": "5v"
+                            }
+                        }
+                    ]
+                }
+            ],
+            "programs": [
+                {
+                    "name": "Daily Self-Test",
+                    "description": "Instrument and fixture check, required once a day before production (~5 s)",
+                    "kind": "self_test",
+                    "testsuites": [
+                        "Station Self-Test"
+                    ]
+                },
+                {
+                    "_comment": "Admin only. Its results are read by production's VoltageRailTest via Calibrations().get('psu_cal').",
+                    "name": "PSU Calibration",
+                    "description": "Measure the PSU voltage readback error of each rail against the DMM (~5 s)",
+                    "kind": "calibration",
+                    "admin_only": true,
+                    "requires": ["self_test"],
+                    "testsuites": [
+                        "PSU Calibration"
+                    ]
+                }
+            ]
+        }
+    ],
+    "calibrations": [
+        {
+            "id": "self_test",
+            "name": "Daily self-test",
+            "kind": "self_test",
+            "dut": "Test Station",
+            "program": "Daily Self-Test",
+            "valid_days": 1,
+            "description": "Production programs require it (program-level requires)."
+        },
+        {
+            "id": "psu_cal",
+            "name": "PSU readback calibration",
+            "kind": "calibration",
+            "dut": "Test Station",
+            "program": "PSU Calibration",
+            "valid_days": 90,
+            "valid_runs": 1000,
+            "lead_days": 7,
+            "lead_runs": 100,
+            "description": "Required by the PSU rail tests (test-case-level requires); expires after 90 days or 1000 production runs."
+        },
+        {
+            "id": "golden_verify",
+            "name": "Golden unit verification",
+            "kind": "verification",
+            "dut": "Smart Sensor Board",
+            "program": "Golden Unit Verification",
+            "valid_days": 7,
+            "lead_days": 1,
+            "description": "Required by the Sensors suite (suite-level requires)."
         }
     ]
 }

@@ -470,6 +470,8 @@ cal = Calibrations().get('dmm')                          # run_id, passed_at, re
 state = Calibrations().status('dmm').state               # ok, due_soon, expired, failed, unknown
 ```
 
+`example_tester/` has a working setup: a daily self-test and an admin-only PSU calibration on a "Test Station" pseudo-DUT, a golden-unit verification, `requires` at program, suite and test-case level, and `VoltageRailTest` (`example_tester/tests/power_tests.py`) correcting its reading with the calibration's results.
+
 ### Retry on failure
 
 Tests, suites and programs can be retried automatically when they end in `FAIL` or `ERROR`. `retry` is the number of **extra** attempts; `retry_delay` (seconds, optional) waits between attempts:

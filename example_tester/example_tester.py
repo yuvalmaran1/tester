@@ -15,6 +15,12 @@ To adapt this for real hardware:
 
 Run from the example_tester directory:
     python example_tester.py
+
+Station maintenance: production programs need a passing "Daily Self-Test" (DUT
+"Test Station") the same day, the PSU rail tests need "PSU Calibration" (log in
+as admin) and the Sensors suite needs "Golden Unit Verification". Run those
+first, untick the tests that need them, or use the admin override. See the
+"calibrations" list in duts.json and tests/station_tests.py.
 """
 from dataclasses import dataclass
 

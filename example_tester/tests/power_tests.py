@@ -10,6 +10,7 @@ The PSU simulator adds Gaussian noise, so results vary realistically between run
 from tester.TestConfig import TestConfig
 from tester.TestResults.NumericTestResult import NumericTestCase
 from tester.TestLogger import TestLogger
+from tester.TestUtil import Calibrations
 
 
 class VoltageRailTest(NumericTestCase):
@@ -17,6 +18,9 @@ class VoltageRailTest(NumericTestCase):
 
     Expected config.attr keys:
         rail (str): one of "3v3", "1v8", "5v", "main"
+        cal_test (str, optional): name of the test in the station's "psu_cal"
+            calibration whose result is this rail's readback offset. The
+            offset is subtracted from the reading.
 
     The PSU simulator returns nominal ± 0.4 % (1σ), matching a real bench supply.
     """
@@ -25,6 +29,19 @@ class VoltageRailTest(NumericTestCase):
         TestLogger().debug(f"Measuring PSU voltage on rail '{rail}'")
         voltage = assets.psu.measure_voltage(rail)
         TestLogger().debug(f"Rail '{rail}' = {voltage:.4f} V")
+
+        cal_test = config.attr.get("cal_test")
+        if cal_test:
+            # Results of the last passing "PSU Calibration" run on this station.
+            # The test requires "psu_cal", so it only runs without a valid
+            # calibration when an admin overrides (that run is then INVALID).
+            cal = Calibrations().get("psu_cal")
+            offset = cal.value(cal_test, default=None)
+            if offset is None:
+                TestLogger().warning("No PSU calibration on this station; reading not corrected")
+            else:
+                voltage -= offset
+                self.set_comment(f"Corrected by {offset * 1000:+.1f} mV (PSU calibration run #{cal.run_id})")
         return voltage
 
 

@@ -22,7 +22,11 @@ class SimulatedPSU:
     """Programmable bench power supply (e.g. Keysight E36312A).
 
     Controls the DUT supply rail and measures output voltage / current.
+    The voltage readback has a small fixed error per rail, which the station's
+    "PSU Calibration" program measures against the DMM.
     """
+
+    _READBACK_OFFSET = {"3v3": 0.015, "1v8": -0.008, "5v": 0.020}   # V
 
     def __init__(self, ip: str):
         self.ip = ip
@@ -61,7 +65,7 @@ class SimulatedPSU:
             "main": self._set_voltage,
         }
         nominal = nominals.get(rail, self._set_voltage)
-        value = random.gauss(nominal, nominal * 0.004)   # 0.4 % sigma
+        value = random.gauss(nominal, nominal * 0.004) + self._READBACK_OFFSET.get(rail, 0.0)   # 0.4 % sigma
         logger.debug(f"PSU: measure_voltage('{rail}') → {value:.4f} V")
         return value
 
@@ -85,6 +89,12 @@ class SimulatedDMM:
         nominal = nominals.get(channel, 3.3)
         value = random.gauss(nominal, nominal * 0.001)   # 0.1 % sigma
         logger.debug(f"DMM: measure_dc_voltage('{channel}') → {value:.4f} V")
+        return value
+
+    def measure_shorted_input(self) -> float:
+        """Zero check: DC voltage with the input shorted by the fixture relay (V)."""
+        value = random.gauss(0.0, 0.0002)
+        logger.debug(f"DMM: measure_shorted_input() → {value * 1000:.3f} mV")
         return value
 
 

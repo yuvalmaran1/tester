@@ -7,5 +7,16 @@
     "psu_address": "192.168.1.10", // PSU SCPI-over-LAN address
     "dmm_address": "192.168.1.11", // DMM SCPI-over-LAN address
     "dut_port": "COM3", // DUT serial / test-jig port
-    "reference_temp": 25.0 // Reference sensor ambient temperature (°C)
+    "reference_temp": 25.0, // Reference sensor ambient temperature (°C)
+    // Categories offered for manual entries in the Maintenance page's log
+    "maintenance_categories": [
+        "Pogo pin replacement",
+        "Fixture cleaning",
+        "Instrument swap or repair",
+        "Reference sensor service",
+        "Golden unit replacement",
+        "Software or configuration",
+        "Downtime reason",
+        "Other"
+    ]
 }
