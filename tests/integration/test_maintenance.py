@@ -85,3 +85,75 @@ def test_rest_requires_login(make_tester):
 def test_pdf_without_calibrations(headless_tester):
     pdf, name = headless_tester._maintenance_report_handler({})
     assert pdf.startswith(b"%PDF") and name.endswith(".pdf")
+
+
+def test_pdf_calibration_table_has_operator_and_lock_row(tester):
+    pymupdf = pytest.importorskip("pymupdf")
+    _run(tester, "Self-test", serial="")
+    tester.station_lock_state = {"status": "locked", "locked_by": "qa-lead", "locked_at": "2026-12-20T09:49:26",
+                                 "manifest_hash": "25b61bc1fc24a948"}
+    pdf, _ = tester._maintenance_report_handler({})
+    text = " ".join(p.get_text() for p in pymupdf.open(stream=pdf, filetype="pdf"))
+    assert "STATION SEAL VERIFIED" not in text
+    assert "Station lock" in text and "qa-lead" in text and "2026-12-20 09:49" in text
+    assert "OPERATOR" in text and "Administrator" in text       # operator of the passing self-test run
+    assert "1/2" in text                                          # CALIBRATIONS OK counts the valid self-test
+
+
+def test_report_fills_operator_for_runs_recorded_before_it_was_stored(tester):
+    _run(tester, "Self-test", serial="")
+    cal = _run(tester, "DMM Cal", serial="")
+    prod = _run(tester, "Production")
+    run = tester.db.get_run(prod.run_id)
+    for it in run.calibrations["items"]:
+        it.pop("last_pass_operator", None)                        # as stored by older versions
+    tester.fill_calibration_operators(run)
+    item = next(i for i in run.calibrations["items"] if i["id"] == "dmm")
+    assert item["last_pass_run_id"] == cal.run_id and item["last_pass_operator"] == "Administrator"
+
+
+def test_station_lock_events_bound_to_maintenance_table_and_survive_clear_runs(tester):
+    client = tester.interface.app.test_client()
+    _run(tester, "Self-test", serial="")
+    assert client.post("/api/station/lock", json={"note": "Qualified"}).status_code == 200
+    assert client.post("/api/station/unlock", json={"note": "Service"}).status_code == 200
+    tester.add_maintenance_entry({"category": "Cleaning", "text": "Cleaned contacts"})
+
+    # All operations are stored in the dedicated maintenance_operations table
+    ops = tester.db.list_maintenance_operations(station_id=tester.station_id, limit=100)
+    event_types = {op["event_type"] for op in ops}
+    assert {"maintenance_run", "locked", "unlocked", "maintenance_entry"}.issubset(event_types)
+
+    # Unified maintenance_log exposes station lock/unlock alongside maintenance entries & runs
+    log = tester.maintenance_log()
+    log_types = {e["type"] for e in log}
+    assert {"maintenance_run", "manual", "station_locked", "station_unlocked"}.issubset(log_types)
+
+    # Clearing test runs/results does NOT delete maintenance_operations
+    tester.db.clear_runs()
+    log_after_clear = tester.maintenance_log()
+    log_types_after = {e["type"] for e in log_after_clear}
+    assert {"maintenance_run", "manual", "station_locked", "station_unlocked"}.issubset(log_types_after)
+
+
+def test_config_history_table_is_dropped(tmp_path):
+    import sqlite3
+    from tester.TestDB import TestDB
+
+    db_path = tmp_path / "fresh.db"
+    con = sqlite3.connect(str(db_path))
+    con.execute(
+        "CREATE TABLE config_history ("
+        "id integer primary key autoincrement, timestamp text not null, station_id text, "
+        "operator text, event_type text not null, summary text, details text)"
+    )
+    con.commit()
+    con.close()
+
+    TestDB(str(db_path))
+
+    con = sqlite3.connect(str(db_path))
+    tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    con.close()
+    assert "maintenance_operations" in tables
+    assert "config_history" not in tables

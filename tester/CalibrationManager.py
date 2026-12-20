@@ -249,7 +249,11 @@ class CalibrationMixin:
         op = self.current_operator or {}
         by = op.get('display_name') or op.get('username', '')
         summary = f"[{details['category']}] {details['text'][:120]}"
-        rec = self.db.append_config_history(self.station_id, by, Maintenance.MANUAL_EVENT, summary, details)
+        rec = self.db.append_maintenance_operation(
+            self.station_id, by, Maintenance.MANUAL_EVENT, summary, details,
+            category=details['category'], asset=details.get('asset', ''),
+            corrects_id=details.get('corrects'),
+        )
         self.logger.info(f"Maintenance entry by {by}: {summary}")
         return rec, ''
 
@@ -285,14 +289,68 @@ class CalibrationMixin:
         a = self._log_args(args)
         entries = self.maintenance_log(**a)
         info = self.environment_info() if hasattr(self, 'environment_info') else {}
+        cfg = self.config
+        st = self.station_config
+        lock_state = getattr(self, 'station_lock_state', None) or {}
+        station_info = {
+            'station_id': self.station_id,
+            'hostname': info.get('hostname', ''),
+            'tester': self.name,
+            'tester_version': self.version,
+            'framework_version': info.get('framework_version', ''),
+            'python_version': info.get('python_version', ''),
+            'os': info.get('os', ''),
+            'tester_part_number': (
+                (getattr(st, 'station_part_number', '') or '').strip()
+                or (getattr(cfg, 'tester_part_number', None) or '')
+            ),
+            'tester_revision': (
+                (getattr(st, 'station_revision', '') or '').strip()
+                or (getattr(cfg, 'tester_revision', None) or '')
+            ),
+            'station_serial_number': (getattr(st, 'station_serial_number', '') or '').strip(),
+            'tester_sw_name': getattr(cfg, 'tester_sw_name', None) or self.name,
+            'tester_sw_part_number': getattr(cfg, 'tester_sw_part_number', None) or '',
+            'tester_sw_revision': getattr(cfg, 'tester_sw_revision', None) or self.version,
+            'report_form_version': getattr(cfg, 'report_form_version', None) or '',
+            'corporate_classification': getattr(cfg, 'corporate_classification', None) or '',
+            'security_classification': getattr(cfg, 'security_classification', None) or '',
+            'report_footer': getattr(cfg, 'report_footer', None) or '',
+            'company_logo': str(getattr(cfg, 'company_logo', '') or ''),
+            'demo_mode': bool(getattr(self, 'demo_mode', False)),
+            'lock_status': lock_state.get('status', ''),
+            'lock_details': lock_state,
+        }
         pdf = Maintenance.render_pdf(
-            entries=entries, calibrations=[s.to_dict() for s in self.calibration_status.values()],
-            station={'station_id': self.station_id, 'hostname': info.get('hostname', ''), 'tester': self.name},
-            start=a['start'], end=a['end'], company_name=getattr(self.config, 'company_name', '') or '')
+            entries=entries,
+            calibrations=[s.to_dict() for s in self.calibration_status.values()],
+            station=station_info,
+            start=a['start'],
+            end=a['end'],
+            company_name=getattr(cfg, 'company_name', '') or '',
+        )
         name = f"maintenance_{self.station_id}_{datetime.now().strftime('%Y%m%d')}.pdf"
         return pdf, name
 
     # ── snapshot (state, REST, future heartbeat) ─────────────────────────────
+
+    def fill_calibration_operators(self, run):
+        """Add ``last_pass_operator`` to calibration items of runs recorded before it was stored."""
+        items = (getattr(run, 'calibrations', None) or {}).get('items') or []
+        cache = {}
+        for it in items:
+            run_id = it.get('last_pass_run_id')
+            if not run_id or it.get('last_pass_operator') or not it.get('dut') or not it.get('program'):
+                continue
+            key = (it['dut'], it['program'])
+            if key not in cache:
+                try:
+                    cache[key] = {r['run_id']: r.get('operator') or '' for r in
+                                  self.db.get_program_runs(it['dut'], it['program'], run.station_id, limit=500)}
+                except Exception:
+                    cache[key] = {}
+            it['last_pass_operator'] = cache[key].get(run_id, '')
+        return run
 
     def calibration_snapshot(self) -> dict:
         """JSON-serialisable calibration state of this station and the active program."""

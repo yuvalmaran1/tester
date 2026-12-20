@@ -16,7 +16,7 @@ const STATUS_STYLE = {
     drifted: { label: 'DEVIATION DETECTED', color: '#dc2626', bg: 'rgba(220,38,38,0.12)', border: 'rgba(220,38,38,0.5)' },
 };
 
-export default function StationLockPanel() {
+export default function StationLockPanel({ showHistory = true, onChanged = null } = {}) {
     const [lock, setLock] = React.useState(null);
     const [history, setHistory] = React.useState([]);
     const [note, setNote] = React.useState('');
@@ -26,17 +26,18 @@ export default function StationLockPanel() {
     const loadAll = React.useCallback(async () => {
         setError('');
         try {
-            const [lockResp, histResp] = await Promise.all([
-                axios.get('/api/station/lock', { validateStatus: () => true }),
-                axios.get('/api/station/history?limit=100', { validateStatus: () => true }),
-            ]);
+            const requests = [axios.get('/api/station/lock', { validateStatus: () => true })];
+            if (showHistory) {
+                requests.push(axios.get('/api/station/history?limit=100', { validateStatus: () => true }));
+            }
+            const [lockResp, histResp] = await Promise.all(requests);
             if (lockResp.status < 400) setLock(lockResp.data);
             else setError(lockResp.data?.error || `Failed to load lock state (HTTP ${lockResp.status})`);
-            if (histResp.status < 400) setHistory(histResp.data?.entries || []);
+            if (showHistory && histResp && histResp.status < 400) setHistory(histResp.data?.entries || []);
         } catch (err) {
             setError(err?.message || 'Failed to reach backend');
         }
-    }, []);
+    }, [showHistory]);
 
     React.useEffect(() => {
         loadAll();
@@ -52,8 +53,11 @@ export default function StationLockPanel() {
             } else {
                 setLock(resp.data);
                 setNote('');
-                const histResp = await axios.get('/api/station/history?limit=100', { validateStatus: () => true });
-                if (histResp.status < 400) setHistory(histResp.data?.entries || []);
+                if (showHistory) {
+                    const histResp = await axios.get('/api/station/history?limit=100', { validateStatus: () => true });
+                    if (histResp.status < 400) setHistory(histResp.data?.entries || []);
+                }
+                if (onChanged) onChanged();
             }
         } catch (err) {
             setError(err?.message || 'Request failed');
@@ -67,9 +71,9 @@ export default function StationLockPanel() {
     const isDrifted = Boolean(lock?.drifted);
 
     return (
-        <div style={{ marginTop: '2rem' }}>
-            <div style={{ color: 'var(--text-primary)', fontWeight: 700, fontSize: '1.1rem', marginBottom: '0.25rem' }}>
-                Station Lock &amp; Audit History
+        <div style={{ marginTop: showHistory ? '2rem' : 0 }}>
+            <div style={{ color: 'var(--text-primary)', fontWeight: 700, fontSize: showHistory ? '1.1rem' : '0.875rem', marginBottom: '0.25rem' }}>
+                {showHistory ? 'Station Lock & Audit History' : 'Station Lock'}
             </div>
             <div style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', marginBottom: '1rem' }}>
                 Locking seals <code>duts.json</code>, <code>station.json</code>, application code, assets, and versions.
@@ -108,7 +112,7 @@ export default function StationLockPanel() {
                     <button
                         type="button"
                         disabled={busy}
-                        onClick={loadAll}
+                        onClick={async () => { await loadAll(); if (onChanged) onChanged(); }}
                         style={{
                             padding: '0.3rem 0.7rem',
                             borderRadius: 6,
@@ -216,6 +220,7 @@ export default function StationLockPanel() {
             </div>
 
             {/* Configuration & Drift History Table */}
+            {showHistory && (
             <div style={{
                 background: 'var(--bg-card)',
                 border: '1px solid var(--border)',
@@ -304,6 +309,7 @@ export default function StationLockPanel() {
                     </div>
                 )}
             </div>
+            )}
         </div>
     );
 }

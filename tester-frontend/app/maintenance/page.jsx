@@ -3,6 +3,7 @@ import { CircularProgress, MenuItem, Paper, Select, Table, TableBody, TableCell,
 import axios from 'axios';
 import * as React from 'react';
 import CalibrationStatusCards from '../components/CalibrationStatusCards';
+import StationLockPanel from '../components/StationLockPanel';
 import { useConnection } from '../contexts/ConnectionContext';
 import { socket } from '../socket';
 
@@ -15,8 +16,16 @@ const SELECT_SX = {
     '& .MuiOutlinedInput-notchedOutline': { borderColor: 'var(--border)' },
 };
 const TYPE_COLOR = {
-    maintenance_run: '#6366f1', manual: '#0ea5e9', calibration_state: '#d97706',
-    calibration_override: '#e11d48', override_used: '#e11d48',
+    maintenance_run: '#6366f1',
+    manual: '#0ea5e9',
+    calibration_state: '#d97706',
+    calibration_override: '#e11d48',
+    override_used: '#e11d48',
+    station_locked: '#059669',
+    station_unlocked: '#d97706',
+    drift_detected: '#dc2626',
+    station_config: '#4f46e5',
+    dut_config: '#0284c7',
 };
 const BAD = new Set(['FAIL', 'ERROR', 'expired', 'failed']);
 
@@ -25,6 +34,7 @@ export default function MaintenancePage() {
     const [data, setData] = React.useState(null);
     const [error, setError] = React.useState('');
     const [loading, setLoading] = React.useState(true);
+    const [currentOp, setCurrentOp] = React.useState(null);
     const [filters, setFilters] = React.useState({ type: '', category: '', start: '', end: '' });
     const [form, setForm] = React.useState({ category: '', text: '', asset: '' });
     const [formMsg, setFormMsg] = React.useState('');
@@ -49,14 +59,17 @@ export default function MaintenancePage() {
 
     React.useEffect(() => { if (isOnline) load(); }, [isOnline, load]);
 
-    // Live calibration status from the tester state (updates after runs and on expiry)
+    // Live calibration status & operator role from the tester state
     React.useEffect(() => {
         const apply = (t) => {
-            if (t && t.calibration) setData((d) => (d ? { ...d, calibration: t.calibration } : d));
+            if (!t) return;
+            if ('operator' in t) setCurrentOp(t.operator ?? null);
+            if (t.calibration) setData((d) => (d ? { ...d, calibration: t.calibration } : d));
         };
         const onState = (s) => apply(s?.tester);
         socket.on('state', onState);
         socket.on('tester', apply);
+        socket.emit('get_state');
         return () => { socket.off('state', onState); socket.off('tester', apply); };
     }, []);
 
@@ -80,7 +93,7 @@ export default function MaintenancePage() {
                 <div>
                     <h1 className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>Maintenance</h1>
                     <p className="text-sm mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                        Calibration and self-test status of station {data?.station_id || '…'}, and everything done to keep it running
+                        Station lock, calibration and self-test status, and unified maintenance &amp; station log for {data?.station_id || '…'}
                     </p>
                 </div>
                 <div className="flex gap-2 flex-wrap">
@@ -98,6 +111,12 @@ export default function MaintenancePage() {
             </div>
 
             {error && <p className="text-sm" style={{ color: 'var(--fail)' }}>{error}</p>}
+
+            {currentOp?.role === 'admin' && (
+                <section>
+                    <StationLockPanel showHistory={false} onChanged={load} />
+                </section>
+            )}
 
             <section>
                 <h2 className="text-sm font-semibold mb-3" style={{ color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
@@ -181,6 +200,11 @@ export default function MaintenancePage() {
                                         {e.title && e.type === 'maintenance_run' && <span style={{ color: 'var(--text-muted)' }}> · {e.title}</span>}
                                         {e.asset && <span style={{ color: 'var(--text-muted)' }}> · asset {e.asset}</span>}
                                         {e.corrects && <span style={{ color: 'var(--text-muted)' }}> · corrects entry {e.corrects}</span>}
+                                        {e.changed_files && e.changed_files.length > 0 && (
+                                            <div style={{ marginTop: 2, fontFamily: 'monospace', fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                                                {e.changed_files.join(' · ')}
+                                            </div>
+                                        )}
                                     </TableCell>
                                     <TableCell sx={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{e.operator || '—'}</TableCell>
                                 </TableRow>

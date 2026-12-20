@@ -87,7 +87,7 @@ export default function StationLockBanner() {
                             ? (deviations.length > 0
                                 ? deviations.join(' · ')
                                 : 'Station configuration or files changed since lock.')
-                            : 'An administrator must lock the station in Station Lock after configuration is verified.'}
+                            : 'An administrator must lock the station in Maintenance after configuration is verified.'}
                     </span>
                 </div>
             )}

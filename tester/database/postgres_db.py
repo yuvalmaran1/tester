@@ -27,6 +27,12 @@ class PostgreSQLDatabase(DatabaseInterface):
     STATION_LOCKS_COLS_DEF = "station_id TEXT PRIMARY KEY, locked BOOLEAN NOT NULL DEFAULT FALSE, locked_by TEXT, locked_at TEXT, note TEXT, manifest TEXT, last_seen_manifest TEXT"
     CONFIG_HISTORY_TABLE = "config_history"
     CONFIG_HISTORY_COLS_DEF = "id SERIAL PRIMARY KEY, timestamp TEXT NOT NULL, station_id TEXT, operator TEXT, event_type TEXT NOT NULL, summary TEXT, details TEXT"
+    MAINTENANCE_TABLE = "maintenance_operations"
+    MAINTENANCE_COLS_DEF = (
+        "id SERIAL PRIMARY KEY, timestamp TEXT NOT NULL, station_id TEXT, operator TEXT, "
+        "event_type TEXT NOT NULL, category TEXT, summary TEXT, asset TEXT, result TEXT, "
+        "run_id INTEGER, corrects_id INTEGER, details TEXT"
+    )
     CALIBRATION_STATE_TABLE = "calibration_state"
     CALIBRATION_STATE_COLS_DEF = "station_id TEXT NOT NULL, cal_id TEXT NOT NULL, state TEXT, last_pass_run_id INTEGER, updated_at TEXT, PRIMARY KEY (station_id, cal_id)"
 
@@ -99,10 +105,11 @@ class PostgreSQLDatabase(DatabaseInterface):
                 # Create operators table
                 cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.OPERATORS_TABLE}({self.OPERATORS_COLS_DEF})')
 
-                # Create station locks and configuration audit history tables
+                # Create station locks, maintenance operations, and calibration tables
                 cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.STATION_LOCKS_TABLE}({self.STATION_LOCKS_COLS_DEF})')
-                cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.CONFIG_HISTORY_TABLE}({self.CONFIG_HISTORY_COLS_DEF})')
+                cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.MAINTENANCE_TABLE}({self.MAINTENANCE_COLS_DEF})')
                 cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.CALIBRATION_STATE_TABLE}({self.CALIBRATION_STATE_COLS_DEF})')
+                cursor.execute(f'DROP TABLE IF EXISTS {self.CONFIG_HISTORY_TABLE}')
 
                 def col_exists(table, col):
                     cursor.execute(f"""
@@ -557,18 +564,37 @@ class PostgreSQLDatabase(DatabaseInterface):
         finally:
             self._return_connection(conn)
 
-    def append_config_history(self, station_id: str, operator: str, event_type: str,
-                              summary: str, details: dict | None = None) -> dict:
-        ts = datetime.now().isoformat(timespec='seconds')
-        details_json = std_json.dumps(details or {}, default=str)
+    def append_maintenance_operation(
+        self,
+        station_id: str,
+        operator: str,
+        event_type: str,
+        summary: str,
+        details: dict | None = None,
+        *,
+        category: str = '',
+        asset: str = '',
+        result: str = '',
+        run_id: int | None = None,
+        corrects_id: int | None = None,
+        timestamp: str | None = None,
+    ) -> dict:
+        ts = timestamp or datetime.now().isoformat(timespec='seconds')
+        det = dict(details or {})
+        cat = category or str(det.get('category') or det.get('name') or '')
+        ast = asset or str(det.get('asset') or '')
+        res = result or str(det.get('state') or det.get('result') or '')
+        rid = run_id if run_id is not None else (det.get('run_id') or det.get('last_pass_run_id'))
+        cid = corrects_id if corrects_id is not None else det.get('corrects')
+        details_json = std_json.dumps(det, default=str)
         conn = self._get_connection()
         try:
             with conn.cursor() as cursor:
                 cursor.execute(
-                    f'INSERT INTO {self.CONFIG_HISTORY_TABLE} '
-                    f'(timestamp, station_id, operator, event_type, summary, details) '
-                    f'VALUES (%s, %s, %s, %s, %s, %s) RETURNING id',
-                    (ts, station_id, operator, event_type, summary, details_json),
+                    f'INSERT INTO {self.MAINTENANCE_TABLE} '
+                    f'(timestamp, station_id, operator, event_type, category, summary, asset, result, run_id, corrects_id, details) '
+                    f'VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id',
+                    (ts, station_id, operator, event_type, cat, summary, ast, res, rid, cid, details_json),
                 )
                 entry_id = cursor.fetchone()[0]
                 conn.commit()
@@ -578,33 +604,38 @@ class PostgreSQLDatabase(DatabaseInterface):
                     'station_id': station_id,
                     'operator': operator,
                     'event_type': event_type,
+                    'category': cat,
                     'summary': summary,
-                    'details': details or {},
+                    'asset': ast,
+                    'result': res,
+                    'run_id': rid,
+                    'corrects_id': cid,
+                    'details': det,
                 }
         finally:
             self._return_connection(conn)
 
-    def list_config_history(self, station_id: str | None = None, limit: int = 100) -> list:
+    def list_maintenance_operations(self, station_id: str | None = None, limit: int = 100) -> list:
         conn = self._get_connection()
         try:
             with conn.cursor() as cursor:
                 if station_id:
                     cursor.execute(
-                        f'SELECT id, timestamp, station_id, operator, event_type, summary, details '
-                        f'FROM {self.CONFIG_HISTORY_TABLE} WHERE station_id = %s '
+                        f'SELECT id, timestamp, station_id, operator, event_type, category, summary, asset, result, run_id, corrects_id, details '
+                        f'FROM {self.MAINTENANCE_TABLE} WHERE station_id = %s '
                         f'ORDER BY id DESC LIMIT %s',
                         (station_id, int(limit)),
                     )
                 else:
                     cursor.execute(
-                        f'SELECT id, timestamp, station_id, operator, event_type, summary, details '
-                        f'FROM {self.CONFIG_HISTORY_TABLE} ORDER BY id DESC LIMIT %s',
+                        f'SELECT id, timestamp, station_id, operator, event_type, category, summary, asset, result, run_id, corrects_id, details '
+                        f'FROM {self.MAINTENANCE_TABLE} ORDER BY id DESC LIMIT %s',
                         (int(limit),),
                     )
                 rows = []
                 for r in cursor.fetchall():
                     try:
-                        det = std_json.loads(r[6] or '{}')
+                        det = std_json.loads(r[11] or '{}')
                     except (TypeError, ValueError):
                         det = {}
                     rows.append({
@@ -613,12 +644,24 @@ class PostgreSQLDatabase(DatabaseInterface):
                         'station_id': r[2] or '',
                         'operator': r[3] or '',
                         'event_type': r[4] or '',
-                        'summary': r[5] or '',
+                        'category': r[5] or '',
+                        'summary': r[6] or '',
+                        'asset': r[7] or '',
+                        'result': r[8] or '',
+                        'run_id': r[9],
+                        'corrects_id': r[10],
                         'details': det,
                     })
                 return rows
         finally:
             self._return_connection(conn)
+
+    def append_config_history(self, station_id: str, operator: str, event_type: str,
+                              summary: str, details: dict | None = None) -> dict:
+        return self.append_maintenance_operation(station_id, operator, event_type, summary, details)
+
+    def list_config_history(self, station_id: str | None = None, limit: int = 100) -> list:
+        return self.list_maintenance_operations(station_id=station_id, limit=limit)
 
     def close(self) -> None:
         """Close database connection pool."""

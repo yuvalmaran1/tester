@@ -139,26 +139,20 @@ class _PostgresUpstreamAdapter:
         local_id = int(entry["id"])
         if self.has_synced(station_id, "config_history", local_id):
             return None
-        conn = self._db._get_connection()
-        try:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    f"INSERT INTO {self._db.CONFIG_HISTORY_TABLE} "
-                    "(timestamp, station_id, operator, event_type, summary, details) "
-                    "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
-                    (
-                        entry.get("timestamp", ""),
-                        entry.get("station_id") or station_id,
-                        entry.get("operator", ""),
-                        entry.get("event_type", ""),
-                        entry.get("summary", ""),
-                        std_json.dumps(entry.get("details") or {}, default=str),
-                    ),
-                )
-                upstream_id = cursor.fetchone()[0]
-                conn.commit()
-        finally:
-            self._db._return_connection(conn)
+        rec = self._db.append_maintenance_operation(
+            station_id=entry.get("station_id") or station_id,
+            operator=entry.get("operator", ""),
+            event_type=entry.get("event_type", ""),
+            summary=entry.get("summary", ""),
+            details=entry.get("details") or {},
+            category=entry.get("category", ""),
+            asset=entry.get("asset", ""),
+            result=entry.get("result", ""),
+            run_id=entry.get("run_id"),
+            corrects_id=entry.get("corrects_id"),
+            timestamp=entry.get("timestamp") or None,
+        )
+        upstream_id = int(rec["id"])
         self._record_ledger(station_id, "config_history", local_id, upstream_id)
         return upstream_id
 

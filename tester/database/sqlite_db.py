@@ -29,6 +29,12 @@ class SQLiteDatabase(DatabaseInterface):
     STATION_LOCKS_COLS_DEF = "station_id text primary key, locked integer not null default 0, locked_by text, locked_at text, note text, manifest text, last_seen_manifest text"
     CONFIG_HISTORY_TABLE = "config_history"
     CONFIG_HISTORY_COLS_DEF = "id integer primary key autoincrement, timestamp text not null, station_id text, operator text, event_type text not null, summary text, details text"
+    MAINTENANCE_TABLE = "maintenance_operations"
+    MAINTENANCE_COLS_DEF = (
+        "id integer primary key autoincrement, timestamp text not null, station_id text, "
+        "operator text, event_type text not null, category text, summary text, asset text, "
+        "result text, run_id integer, corrects_id integer, details text"
+    )
     CALIBRATION_STATE_TABLE = "calibration_state"
     CALIBRATION_STATE_COLS_DEF = "station_id text not null, cal_id text not null, state text, last_pass_run_id integer, updated_at text, primary key (station_id, cal_id)"
     SYNC_STATE_TABLE = "sync_state"
@@ -119,11 +125,12 @@ class SQLiteDatabase(DatabaseInterface):
             # Create operators table
             cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.OPERATORS_TABLE}({self.OPERATORS_COLS_DEF})')
 
-            # Create station locks, configuration audit history, and upstream sync state tables
+            # Create station locks, maintenance operations (unified station & maintenance log), and upstream sync state tables
             cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.STATION_LOCKS_TABLE}({self.STATION_LOCKS_COLS_DEF})')
-            cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.CONFIG_HISTORY_TABLE}({self.CONFIG_HISTORY_COLS_DEF})')
+            cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.MAINTENANCE_TABLE}({self.MAINTENANCE_COLS_DEF})')
             cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.SYNC_STATE_TABLE}({self.SYNC_STATE_COLS_DEF})')
             cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.CALIBRATION_STATE_TABLE}({self.CALIBRATION_STATE_COLS_DEF})')
+            cursor.execute(f'DROP TABLE IF EXISTS {self.CONFIG_HISTORY_TABLE}')
 
             cursor.execute(f"PRAGMA table_info({self.STATION_LOCKS_TABLE})")
             lock_columns = [column[1] for column in cursor.fetchall()]
@@ -524,17 +531,36 @@ class SQLiteDatabase(DatabaseInterface):
             )
             con.commit()
 
-    def append_config_history(self, station_id: str, operator: str, event_type: str,
-                              summary: str, details: dict | None = None) -> dict:
-        ts = datetime.now().isoformat(timespec='seconds')
-        details_json = std_json.dumps(details or {}, default=str)
+    def append_maintenance_operation(
+        self,
+        station_id: str,
+        operator: str,
+        event_type: str,
+        summary: str,
+        details: dict | None = None,
+        *,
+        category: str = '',
+        asset: str = '',
+        result: str = '',
+        run_id: int | None = None,
+        corrects_id: int | None = None,
+        timestamp: str | None = None,
+    ) -> dict:
+        ts = timestamp or datetime.now().isoformat(timespec='seconds')
+        det = dict(details or {})
+        cat = category or str(det.get('category') or det.get('name') or '')
+        ast = asset or str(det.get('asset') or '')
+        res = result or str(det.get('state') or det.get('result') or '')
+        rid = run_id if run_id is not None else (det.get('run_id') or det.get('last_pass_run_id'))
+        cid = corrects_id if corrects_id is not None else det.get('corrects')
+        details_json = std_json.dumps(det, default=str)
         with self._connect() as con:
             cursor = con.cursor()
             cursor.execute(
-                f'INSERT INTO {self.CONFIG_HISTORY_TABLE} '
-                f'(timestamp, station_id, operator, event_type, summary, details) '
-                f'VALUES (?, ?, ?, ?, ?, ?)',
-                (ts, station_id, operator, event_type, summary, details_json),
+                f'INSERT INTO {self.MAINTENANCE_TABLE} '
+                f'(timestamp, station_id, operator, event_type, category, summary, asset, result, run_id, corrects_id, details) '
+                f'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (ts, station_id, operator, event_type, cat, summary, ast, res, rid, cid, details_json),
             )
             entry_id = cursor.lastrowid
             con.commit()
@@ -544,30 +570,35 @@ class SQLiteDatabase(DatabaseInterface):
                 'station_id': station_id,
                 'operator': operator,
                 'event_type': event_type,
+                'category': cat,
                 'summary': summary,
-                'details': details or {},
+                'asset': ast,
+                'result': res,
+                'run_id': rid,
+                'corrects_id': cid,
+                'details': det,
             }
 
-    def list_config_history(self, station_id: str | None = None, limit: int = 100) -> list:
+    def list_maintenance_operations(self, station_id: str | None = None, limit: int = 100) -> list:
         with self._connect() as con:
             cursor = con.cursor()
             if station_id:
                 cursor.execute(
-                    f'SELECT id, timestamp, station_id, operator, event_type, summary, details '
-                    f'FROM {self.CONFIG_HISTORY_TABLE} WHERE station_id = ? '
+                    f'SELECT id, timestamp, station_id, operator, event_type, category, summary, asset, result, run_id, corrects_id, details '
+                    f'FROM {self.MAINTENANCE_TABLE} WHERE station_id = ? '
                     f'ORDER BY id DESC LIMIT ?',
                     (station_id, int(limit)),
                 )
             else:
                 cursor.execute(
-                    f'SELECT id, timestamp, station_id, operator, event_type, summary, details '
-                    f'FROM {self.CONFIG_HISTORY_TABLE} ORDER BY id DESC LIMIT ?',
+                    f'SELECT id, timestamp, station_id, operator, event_type, category, summary, asset, result, run_id, corrects_id, details '
+                    f'FROM {self.MAINTENANCE_TABLE} ORDER BY id DESC LIMIT ?',
                     (int(limit),),
                 )
             rows = []
             for r in cursor.fetchall():
                 try:
-                    det = std_json.loads(r[6] or '{}')
+                    det = std_json.loads(r[11] or '{}')
                 except (TypeError, ValueError):
                     det = {}
                 rows.append({
@@ -576,10 +607,52 @@ class SQLiteDatabase(DatabaseInterface):
                     'station_id': r[2] or '',
                     'operator': r[3] or '',
                     'event_type': r[4] or '',
-                    'summary': r[5] or '',
+                    'category': r[5] or '',
+                    'summary': r[6] or '',
+                    'asset': r[7] or '',
+                    'result': r[8] or '',
+                    'run_id': r[9],
+                    'corrects_id': r[10],
                     'details': det,
                 })
             return rows
+
+    def list_maintenance_operations_after(self, after_id: int) -> list:
+        with self._connect() as con:
+            cursor = con.cursor()
+            cursor.execute(
+                f'SELECT id, timestamp, station_id, operator, event_type, category, summary, asset, result, run_id, corrects_id, details '
+                f'FROM {self.MAINTENANCE_TABLE} WHERE id > ? ORDER BY id ASC',
+                (int(after_id),),
+            )
+            rows = []
+            for r in cursor.fetchall():
+                try:
+                    det = std_json.loads(r[11] or '{}')
+                except (TypeError, ValueError):
+                    det = {}
+                rows.append({
+                    'id': r[0],
+                    'timestamp': r[1] or '',
+                    'station_id': r[2] or '',
+                    'operator': r[3] or '',
+                    'event_type': r[4] or '',
+                    'category': r[5] or '',
+                    'summary': r[6] or '',
+                    'asset': r[7] or '',
+                    'result': r[8] or '',
+                    'run_id': r[9],
+                    'corrects_id': r[10],
+                    'details': det,
+                })
+            return rows
+
+    def append_config_history(self, station_id: str, operator: str, event_type: str,
+                              summary: str, details: dict | None = None) -> dict:
+        return self.append_maintenance_operation(station_id, operator, event_type, summary, details)
+
+    def list_config_history(self, station_id: str | None = None, limit: int = 100) -> list:
+        return self.list_maintenance_operations(station_id=station_id, limit=limit)
 
     def get_sync_cursor(self, entity_type: str) -> dict:
         with self._connect() as con:
@@ -620,29 +693,7 @@ class SQLiteDatabase(DatabaseInterface):
             return [int(r[0]) for r in cursor.fetchall()]
 
     def list_config_history_after(self, after_id: int) -> list:
-        with self._connect() as con:
-            cursor = con.cursor()
-            cursor.execute(
-                f'SELECT id, timestamp, station_id, operator, event_type, summary, details '
-                f'FROM {self.CONFIG_HISTORY_TABLE} WHERE id > ? ORDER BY id ASC',
-                (int(after_id),),
-            )
-            rows = []
-            for r in cursor.fetchall():
-                try:
-                    det = std_json.loads(r[6] or '{}')
-                except (TypeError, ValueError):
-                    det = {}
-                rows.append({
-                    'id': r[0],
-                    'timestamp': r[1] or '',
-                    'station_id': r[2] or '',
-                    'operator': r[3] or '',
-                    'event_type': r[4] or '',
-                    'summary': r[5] or '',
-                    'details': det,
-                })
-            return rows
+        return self.list_maintenance_operations_after(after_id)
 
     def close(self) -> None:
         """Close database connection (no-op for SQLite as we use context managers)."""

@@ -854,32 +854,50 @@ class TestReport:
         rows = self._qualification_rows()
         if not cal and not rows:
             return None
+        return self.pdf_qualification_panel(rows, paragraph, label_style, heading_style, body_style, width,
+                                            status=self._calibration_status_line(),
+                                            status_alert=bool(cal.get('invalid')))
+
+    @classmethod
+    def pdf_qualification_panel(cls, rows, paragraph, label_style, heading_style, body_style, width,
+                                status='', status_alert=False, show_required=True):
+        """The "Calibration and Self-test" panel for a PDF story (run report and maintenance report).
+
+        *rows* come from :meth:`qualification_rows`; *paragraph(text, style)* makes an escaped Paragraph.
+        """
         inner = width - 7 * mm
         dash = lambda v: '-' if v in (None, '') else str(v)
         small = ParagraphStyle("CalDetail", parent=body_style, fontSize=6.4, leading=7.8,
                                textColor=colors.HexColor("#64748b"))
 
         def badge(text, palette):
-            style = ParagraphStyle(f"CalBadge{text}", parent=label_style, fontName=self.PDF_FONT_BOLD,
+            style = ParagraphStyle(f"CalBadge{text}", parent=label_style, fontName=cls.PDF_FONT_BOLD,
                                    fontSize=7.0, leading=8.6, alignment=TA_CENTER,
-                                   textColor=colors.HexColor(self._pdf_result_color(palette)))
+                                   textColor=colors.HexColor(cls._pdf_result_color(palette)))
             return Table([[paragraph(text, style)]], colWidths=[19 * mm], style=TableStyle([
-                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor(self._pdf_result_background(palette))),
-                ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor(self._pdf_result_color(palette))),
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor(cls._pdf_result_background(palette))),
+                ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor(cls._pdf_result_color(palette))),
                 ("LEFTPADDING", (0, 0), (-1, -1), 1), ("RIGHTPADDING", (0, 0), (-1, -1), 1),
                 ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
             ]))
 
-        table_rows = [[paragraph(h.upper(), label_style) for h in
-                       ("Item", "Kind", "Required", "Result", "Run", "Date", "Operator", "Remaining")]]
+        heads = ["Item", "Kind", "Required", "Result", "Run", "Date", "Operator", "Remaining"]
+        fixed = [18 * mm, 16 * mm, 21 * mm, 10 * mm, 27 * mm, 22 * mm, 26 * mm]
+        if not show_required:
+            del heads[2], fixed[1]
+        table_rows = [[paragraph(h.upper(), label_style) for h in heads]]
         for r in rows:
-            item = [paragraph(r['item'])] + ([paragraph(r['detail'], small)] if r['detail'] else [])
-            table_rows.append([
-                item, paragraph(dash(r['kind'])), paragraph(r['required']), badge(r['result'], r['palette']),
-                paragraph(f"#{r['run_id']}" if r['run_id'] else '-'), paragraph(dash(r['date'])),
-                paragraph(dash(r['operator'])), paragraph(dash(r['remaining'])),
-            ])
-        fixed = [19 * mm, 16 * mm, 21 * mm, 10 * mm, 27 * mm, 18 * mm, 26 * mm]
+            item = [paragraph(r['item'], body_style)] + ([paragraph(r['detail'], small)] if r['detail'] else [])
+            cells = [
+                item, paragraph(dash(r['kind']), body_style), paragraph(r['required'], body_style),
+                badge(r['result'], r['palette']),
+                paragraph(f"#{r['run_id']}" if r['run_id'] else '-', body_style),
+                paragraph(dash(r['date']), body_style), paragraph(dash(r['operator']), body_style),
+                paragraph(dash(r['remaining']), body_style),
+            ]
+            if not show_required:
+                del cells[2]
+            table_rows.append(cells)
         cal_table = Table(table_rows, colWidths=[inner - sum(fixed)] + fixed, repeatRows=1, style=TableStyle([
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 1 * mm),
@@ -887,15 +905,16 @@ class TestReport:
             ("LINEBELOW", (0, 0), (-1, -1), 0.25, colors.HexColor("#e2e8f0")),
         ]))
         content = []
-        status = self._calibration_status_line()
         if status:
             status_style = ParagraphStyle(
                 "CalStatus", parent=body_style, fontSize=7.4, leading=9.2,
-                fontName=self.PDF_FONT_BOLD if cal.get('invalid') else body_style.fontName,
-                textColor=colors.HexColor("#be123c" if cal.get('invalid') else "#526077"))
+                fontName=cls.PDF_FONT_BOLD if status_alert else body_style.fontName,
+                textColor=colors.HexColor("#be123c" if status_alert else "#526077"))
             content.append([paragraph(status, status_style)])
         if rows:
             content.append([cal_table])
+        else:
+            content.append([paragraph("No calibrations or self-tests are declared for this station.", small)])
         return Table([[paragraph("CALIBRATION AND SELF-TEST", heading_style)]] + content,
                      colWidths=[width], style=TableStyle([
             ("BACKGROUND", (0, 0), (-1, -1), colors.white),
@@ -1484,14 +1503,20 @@ class TestReport:
         return "This program requires no calibration"
 
     def _qualification_rows(self) -> list:
+        return self.qualification_rows(self._calibration_items(), getattr(self.run, 'lock_status', '') or '',
+                                       getattr(self.run, 'lock_details', None) or {})
+
+    @classmethod
+    def qualification_rows(cls, items, lock_status='', lock_details=None) -> list:
         """Rows of the "Calibration and Self-test" table: each calibration, then the station lock.
 
-        Each row: item, detail, kind, required, result, palette, run_id, date, operator, remaining.
+        *items* are calibration status dicts (``CalibrationStatus.to_dict()``). Each row: item, detail,
+        kind, required, result, palette, run_id, date, operator, remaining.
         """
         rows = []
-        for it in self._calibration_items():
+        for it in items:
             state = it.get('state', '')
-            result, palette = self.CAL_RESULTS.get(state, (str(state).upper() or 'UNKNOWN', 'UNKNOWN'))
+            result, palette = cls.CAL_RESULTS.get(state, (str(state).upper() or 'UNKNOWN', 'UNKNOWN'))
             rows.append({
                 'item': it.get('name', it.get('id', '')),
                 'detail': it.get('summary', '') if state == 'undeclared' else '',
@@ -1501,12 +1526,11 @@ class TestReport:
                 'run_id': it.get('last_pass_run_id'),
                 'date': str(it.get('last_pass_at') or '')[:16],
                 'operator': it.get('last_pass_operator', ''),
-                'remaining': self._cal_remaining(it),
+                'remaining': cls._cal_remaining(it),
             })
-        lock_status = getattr(self.run, 'lock_status', '') or ''
-        if lock_status in self.LOCK_RESULTS:
-            details = getattr(self.run, 'lock_details', None) or {}
-            result, palette = self.LOCK_RESULTS[lock_status]
+        if lock_status in cls.LOCK_RESULTS:
+            details = lock_details or {}
+            result, palette = cls.LOCK_RESULTS[lock_status]
             detail = []
             if details.get('manifest_hash'):
                 detail.append(f"manifest {details['manifest_hash']}")

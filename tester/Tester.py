@@ -341,7 +341,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
             if id == 0:
                 id = self.db.get_latest_run_id()
 
-            run = self.db.get_run(id)
+            run = self.fill_calibration_operators(self.db.get_run(id))
             report_name = f'report_{run.dut}_{run.program}_{run.start_date.strftime("%Y_%m_%d_%H_%M_%S")}'.replace(' ','_')
             return (TestReport(run, config=self.config).generate(), report_name)
         except ValueError:
@@ -353,7 +353,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
             if id == 0:
                 id = self.db.get_latest_run_id()
 
-            run = self.db.get_run(id)
+            run = self.fill_calibration_operators(self.db.get_run(id))
             report_name = f'report_{run.dut}_{run.program}_{run.start_date.strftime("%Y_%m_%d_%H_%M_%S")}'.replace(' ','_')
             return (TestReport(run, config=self.config).generate_pdf(), report_name)
         except ValueError:

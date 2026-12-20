@@ -464,6 +464,26 @@ class RunExecutorMixin:
         self.logger.info(f"Program '{self.active_program.name}' done. RunID: {run_id}. Result: {self.test_run.result.name}")
         self.logger.stop_run()
         self.db.update_run_end(self.test_run)
+        if getattr(self.test_run, 'run_kind', 'production') != 'production':
+            kind = self.test_run.run_kind
+            kind_label = {'calibration': 'Calibration', 'self_test': 'Self-test', 'verification': 'Verification'}.get(kind, kind)
+            result_name = self.test_run.result.name
+            self.db.append_maintenance_operation(
+                station_id=self.station_id,
+                operator=self.test_run.operator or '',
+                event_type='maintenance_run',
+                summary=f"{kind_label} run #{self.test_run.run_id}: {result_name}",
+                details={
+                    'kind': kind,
+                    'dut': self.test_run.dut,
+                    'program': self.test_run.program,
+                    'result': result_name,
+                    'run_id': self.test_run.run_id,
+                },
+                category=kind_label,
+                result=result_name,
+                run_id=self.test_run.run_id,
+            )
         self.attachment.set_run(None)
         self.metadata.set_run(None)
 

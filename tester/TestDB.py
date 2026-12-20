@@ -94,6 +94,30 @@ class TestDB:
     def update_station_lock_last_seen(self, station_id: str, manifest: dict) -> None:
         self.db.update_station_lock_last_seen(station_id, manifest)
 
+    def append_maintenance_operation(
+        self,
+        station_id: str,
+        operator: str,
+        event_type: str,
+        summary: str,
+        details: dict | None = None,
+        *,
+        category: str = '',
+        asset: str = '',
+        result: str = '',
+        run_id: int | None = None,
+        corrects_id: int | None = None,
+        timestamp: str | None = None,
+    ) -> dict:
+        return self.db.append_maintenance_operation(
+            station_id, operator, event_type, summary, details,
+            category=category, asset=asset, result=result,
+            run_id=run_id, corrects_id=corrects_id, timestamp=timestamp,
+        )
+
+    def list_maintenance_operations(self, station_id: str | None = None, limit: int = 100) -> list:
+        return self.db.list_maintenance_operations(station_id=station_id, limit=limit)
+
     def append_config_history(self, station_id: str, operator: str, event_type: str,
                               summary: str, details: dict | None = None) -> dict:
         return self.db.append_config_history(station_id, operator, event_type, summary, details)
