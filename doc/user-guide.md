@@ -460,6 +460,13 @@ A run started through an override is recorded as made with an invalid calibratio
 
 The **Maintenance** page shows each calibration and self-test with its remaining days and runs, and the station's maintenance log: calibration, self-test and verification runs, calibration state changes and overrides, and manual entries. Operators add manual entries (component service or replacement, cleaning, instrument swap and so on) with a category, optional asset serial and free text; entries cannot be edited, so a correction is a new entry. The categories are set in `duts.json` (top-level `maintenance_categories`, editable in the DUT Editor under **Calibrations & self-tests**) so every station of the tester offers the same list; without it the built-in defaults are used. **View report (PDF)** prints the status and the log for the selected period; its calibration table matches the run report's, with the operator of each last passing run and the station lock as the last row.
 
+**Faults (out of service).** When an instrument or the fixture is faulty, any logged-in operator reports it under **Faults** on the Maintenance page: the faulty asset, what is wrong, and what it blocks:
+
+- **The whole station**: every run is refused (maintenance programs too; REST `/req/` returns `503`), the dashboard shows a red *Station out of service* banner and the Run button is disabled. There is no override; resolve the fault.
+- **Only tests that require a calibration**: the chosen calibration or self-test shows as *Failed* with the fault as the reason, so exactly the tests that `require` it are blocked (an admin can still override one run, which is then INVALID).
+
+Optionally link a calibration or self-test that must pass again after the repair. When it is fixed, anyone records what was done with **Resolve**; a linked calibration then stays *Failed* until its program passes in a run started after the resolution. Reports and resolutions are append-only maintenance log entries (*Fault reported* / *Fault resolved*), and open faults are printed at the top of the maintenance PDF. REST: `POST /api/maintenance/faults` `{asset, description, scope: station|calibration, calibration}`, `POST /api/maintenance/faults/<id>/resolve` `{resolution}`; open faults are in `GET /api/maintenance/log` (`faults`) and `state.tester.faults`.
+
 Test code reads calibration results, which are the ordinary test results of the last passing calibration run:
 
 ```python

@@ -33,6 +33,7 @@ import * as React from 'react';
 import LogModal from './components/LogModal';
 import TestDialog from './components/TestDialog';
 import CalibrationPanel from './components/CalibrationPanel';
+import FaultBanner from './components/FaultBanner';
 import RunKindBadge from './components/RunKindBadge';
 import TestResultRow from './components/TestResultRow';
 import { useConnection } from './contexts/ConnectionContext';
@@ -305,6 +306,8 @@ export default function Home() {
     const snMissing = !running && needsSerial && !serialNumber;
     const calibration = _.get(tester, 'calibration', null);
     const calBlocked = !running && (calibration?.blocking?.length > 0) && !calibration?.override;
+    const faults = _.get(tester, 'faults', []) || [];
+    const outOfService = !running && faults.some((f) => f.scope === 'station');
     const userIsAdmin = _.get(tester, 'operator.role') === 'admin';
 
     const hasAttr = Object.keys(
@@ -355,7 +358,7 @@ export default function Home() {
                             <div className="relative group">
                                 <button
                                     onClick={runProgram}
-                                    disabled={stopping || snMissing || calBlocked}
+                                    disabled={stopping || snMissing || calBlocked || outOfService}
                                     className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all duration-200 disabled:opacity-40"
                                     style={running
                                         ? { backgroundColor: 'rgba(239,68,68,0.12)', color: '#f87171', border: '1px solid rgba(239,68,68,0.35)' }
@@ -367,10 +370,10 @@ export default function Home() {
                                         : <><span>▶</span> Run</>
                                     }
                                 </button>
-                                {(snMissing || calBlocked) && (
+                                {(snMissing || calBlocked || outOfService) && (
                                     <div className="absolute bottom-full right-0 mb-1.5 px-2 py-1 rounded text-xs whitespace-nowrap pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity"
                                         style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--fail)', border: '1px solid rgba(239,68,68,0.3)' }}>
-                                        {snMissing ? 'Serial number required' : 'Required calibration not valid'}
+                                        {outOfService ? 'Station out of service (open fault)' : snMissing ? 'Serial number required' : 'Required calibration not valid'}
                                     </div>
                                 )}
                             </div>
@@ -509,6 +512,7 @@ export default function Home() {
                         </div>
                     )}
 
+                    <FaultBanner faults={faults} />
                     <CalibrationPanel calibration={calibration} isAdmin={userIsAdmin} running={running} />
 
                     {/* Row 3: Stats */}

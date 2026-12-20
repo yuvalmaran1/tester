@@ -147,6 +147,8 @@ class TesterIf:
         self.get_calibration_results_handler = None
         self.get_maintenance_log_handler = None
         self.add_maintenance_entry_handler = None
+        self.report_fault_handler = None
+        self.resolve_fault_handler = None
         self.maintenance_report_handler = None
         self.register_request('connect', self._connect_handler)
         self.register_request('disconnect', self._disconnect_handler)
@@ -242,6 +244,8 @@ class TesterIf:
         self._add_endpoint(endpoint='/api/calibrations/<cal_id>/results', endpoint_name='/api/calibrations/results', methods=['GET'], handler=self._get_calibration_results_endpoint)
         self._add_endpoint(endpoint='/api/maintenance/log', endpoint_name='/api/maintenance/log', methods=['GET'], handler=self._get_maintenance_log_endpoint)
         self._add_endpoint(endpoint='/api/maintenance/entries', endpoint_name='/api/maintenance/entries', methods=['POST'], handler=self._add_maintenance_entry_endpoint)
+        self._add_endpoint(endpoint='/api/maintenance/faults', endpoint_name='/api/maintenance/faults', methods=['POST'], handler=self._report_fault_endpoint)
+        self._add_endpoint(endpoint='/api/maintenance/faults/<fault_id>/resolve', endpoint_name='/api/maintenance/faults/resolve', methods=['POST'], handler=self._resolve_fault_endpoint)
         self._add_endpoint(endpoint='/api/maintenance/report.pdf', endpoint_name='/api/maintenance/report', methods=['GET'], handler=self._maintenance_report_endpoint)
         self._add_endpoint(endpoint='/api/app/shutdown', endpoint_name='/api/app/shutdown', methods=['POST'], handler=self._shutdown_app_endpoint)
 
@@ -362,6 +366,18 @@ class TesterIf:
         if not self.add_maintenance_entry_handler:
             return self._json_response({"error": "Not configured"}, 503)
         payload, status = self.add_maintenance_entry_handler(request.get_json(silent=True) or {})
+        return self._json_response(payload, status)
+
+    def _report_fault_endpoint(self):
+        if not self.report_fault_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        payload, status = self.report_fault_handler(request.get_json(silent=True) or {})
+        return self._json_response(payload, status)
+
+    def _resolve_fault_endpoint(self, fault_id):
+        if not self.resolve_fault_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        payload, status = self.resolve_fault_handler(fault_id, request.get_json(silent=True) or {})
         return self._json_response(payload, status)
 
     def _maintenance_report_endpoint(self):

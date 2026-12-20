@@ -59,6 +59,7 @@ class CalibrationMixin:
 
     def refresh_calibrations(self, emit: bool = True) -> dict:
         """Re-evaluate every declared calibration; record state changes in config_history."""
+        self._station_faults = None     # re-read faults: they may have been written by another process
         if not getattr(self, 'calibrations', None):
             self.calibration_status = {}
             return {}
@@ -68,6 +69,7 @@ class CalibrationMixin:
         for c in self.calibrations:
             runs = self.db.get_program_runs(c.dut, c.program, station)
             statuses[c.id] = evaluate(c, runs, lambda since: self.db.count_runs_since(since, station), now)
+        self._apply_faults(statuses)
         self.calibration_status = statuses
         self._record_calibration_changes(statuses)
         if emit and getattr(self, 'state', None) is not None and hasattr(self, 'interface'):
@@ -232,6 +234,116 @@ class CalibrationMixin:
         return CalibrationResults(id=cal_id, run_id=run_id, passed_at=st.last_pass_at, state=st.state,
                                   results=cached)
 
+    # ── faults (out of service) ──────────────────────────────────────────────
+
+    def station_faults(self) -> list[dict]:
+        """Every fault reported on this station (open and resolved), oldest first."""
+        if getattr(self, '_station_faults', None) is None or getattr(self, '_station_faults_for', None) != self.station_id:
+            try:
+                ops = self.db.list_maintenance_operations(station_id=self.station_id, limit=100000)
+            except Exception as exc:
+                self.logger.warning(f"Could not read station faults: {exc}")
+                return []
+            self._station_faults = Maintenance.collect_faults(ops)
+            self._station_faults_for = self.station_id
+        return self._station_faults
+
+    def open_faults(self) -> list[dict]:
+        return [f for f in self.station_faults() if f['open']]
+
+    def _apply_faults(self, statuses: dict) -> None:
+        """A calibration linked to a fault is failed while the fault is open, and after it is
+        resolved until its program passes again."""
+        for f in self.station_faults():
+            st = statuses.get(f['calibration'])
+            if st is None:
+                continue
+            if f['open']:
+                st.state = 'failed'
+                st.reason = f"Fault #{f['id']} open: {f['asset']} - {f['description']}"
+            elif not st.last_pass_run_id or st.last_pass_run_id <= f['after_run_id']:
+                # only a run started after the fault was resolved counts as the re-test
+                st.state = 'failed'
+                st.reason = f"{st.name} must pass again after fault #{f['id']} ({f['asset']}) was resolved"
+
+    def _check_station_faults_for_run(self) -> None:
+        """Called by run(): refuses every run while a whole-station fault is open."""
+        blocking = [f for f in self.open_faults() if f['scope'] == 'station']
+        if blocking:
+            what = '; '.join(f"#{f['id']} {f['asset']}: {f['description']}" for f in blocking)
+            raise Maintenance.StationFaultError(f"Station out of service (open fault {what})", blocking)
+
+    def _operator_name(self) -> str:
+        op = self.current_operator or {}
+        return op.get('display_name') or op.get('username', '')
+
+    def _faults_changed(self) -> None:
+        self.refresh_calibrations(emit=False)
+        if getattr(self, 'state', None) is not None and hasattr(self, 'interface'):
+            try:
+                self._update_tester()
+            except Exception:
+                pass
+
+    def report_fault(self, data: dict) -> tuple[dict | None, str]:
+        """Record a fault (station out of service, or only tests requiring a calibration)."""
+        cals = {c.id: c.name for c in getattr(self, 'calibrations', [])}
+        details, err = Maintenance.validate_fault(data, cals)
+        if err:
+            return None, err
+        by = self._operator_name()
+        summary = f"Fault: {details['asset']} - {details['description'][:120]}"
+        rec = self.db.append_maintenance_operation(
+            self.station_id, by, Maintenance.FAULT_REPORTED, summary, details,
+            category='Fault', asset=details['asset'], result='open')
+        self._station_faults = None
+        self.logger.warning(f"Fault #{rec['id']} reported by {by}: {details['asset']} - {details['description']}")
+        self._faults_changed()
+        return next(f for f in self.station_faults() if f['id'] == rec['id']), ''
+
+    def resolve_fault(self, fault_id, data: dict) -> tuple[dict | None, str, int]:
+        """Close an open fault with what was done; returns (fault, error, http status)."""
+        try:
+            fault_id = int(fault_id)
+        except (TypeError, ValueError):
+            return None, 'Unknown fault', 404
+        fault = next((f for f in self.station_faults() if f['id'] == fault_id), None)
+        if fault is None:
+            return None, 'Unknown fault', 404
+        if not fault['open']:
+            return None, f"Fault #{fault_id} is already resolved", 409
+        resolution = str((data or {}).get('resolution') or '').strip()
+        if not resolution:
+            return None, 'Describe how the fault was resolved', 400
+        if len(resolution) > Maintenance.MAX_TEXT:
+            return None, f'Text is longer than {Maintenance.MAX_TEXT} characters', 400
+        by = self._operator_name()
+        try:
+            after_run_id = int(self.db.get_latest_run_id() or 0)
+        except Exception:
+            after_run_id = 0
+        self.db.append_maintenance_operation(
+            self.station_id, by, Maintenance.FAULT_RESOLVED,
+            f"Fault #{fault_id} resolved: {fault['asset']} - {resolution[:120]}",
+            {'fault_id': fault_id, 'resolution': resolution, 'asset': fault['asset'], 'after_run_id': after_run_id},
+            category='Fault', asset=fault['asset'], result='resolved', corrects_id=fault_id)
+        self._station_faults = None
+        self.logger.info(f"Fault #{fault_id} resolved by {by}: {resolution}")
+        self._faults_changed()
+        return next(f for f in self.station_faults() if f['id'] == fault_id), '', 200
+
+    def _report_fault_handler(self, body: dict):
+        if not self._is_authenticated():
+            return {'error': 'Authentication required'}, 401
+        fault, err = self.report_fault(body)
+        return ({'error': err}, 400) if err else (fault, 201)
+
+    def _resolve_fault_handler(self, fault_id, body: dict):
+        if not self._is_authenticated():
+            return {'error': 'Authentication required'}, 401
+        fault, err, status = self.resolve_fault(fault_id, body)
+        return ({'error': err}, status) if err else (fault, 200)
+
     # ── maintenance log ──────────────────────────────────────────────────────
 
     def maintenance_categories(self) -> list[str]:
@@ -270,6 +382,7 @@ class CalibrationMixin:
             'station_id': self.station_id,
             'entries': self.maintenance_log(**self._log_args(args)),
             'categories': self.maintenance_categories(),
+            'faults': self.open_faults(),
             'types': [{'id': t, 'label': Maintenance.TYPE_LABELS[t]} for t in Maintenance.ENTRY_TYPES],
             'calibration': self.calibration_snapshot(),
         }, 200
@@ -320,6 +433,7 @@ class CalibrationMixin:
             'demo_mode': bool(getattr(self, 'demo_mode', False)),
             'lock_status': lock_state.get('status', ''),
             'lock_details': lock_state,
+            'open_faults': self.open_faults(),
         }
         pdf = Maintenance.render_pdf(
             entries=entries,

@@ -132,6 +132,7 @@ class StateManagerMixin:
             "station_lock": getattr(self, "station_lock_state", None),
             "system_info": self.system_info() if hasattr(self, "system_info") else None,
             "calibration": self.calibration_snapshot() if hasattr(self, "calibration_snapshot") else None,
+            "faults": self.open_faults() if hasattr(self, "open_faults") else [],
         }
         if emit:
             self._emit_coalesced(TesterRequest.Tester.value, 'tester')

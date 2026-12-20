@@ -3,6 +3,7 @@ import { CircularProgress, MenuItem, Paper, Select, Table, TableBody, TableCell,
 import axios from 'axios';
 import * as React from 'react';
 import CalibrationStatusCards from '../components/CalibrationStatusCards';
+import FaultsPanel from '../components/FaultsPanel';
 import StationLockPanel from '../components/StationLockPanel';
 import { useConnection } from '../contexts/ConnectionContext';
 import { socket } from '../socket';
@@ -18,6 +19,8 @@ const SELECT_SX = {
 const TYPE_COLOR = {
     maintenance_run: '#6366f1',
     manual: '#0ea5e9',
+    fault_reported: '#dc2626',
+    fault_resolved: '#059669',
     calibration_state: '#d97706',
     calibration_override: '#e11d48',
     override_used: '#e11d48',
@@ -65,6 +68,7 @@ export default function MaintenancePage() {
             if (!t) return;
             if ('operator' in t) setCurrentOp(t.operator ?? null);
             if (t.calibration) setData((d) => (d ? { ...d, calibration: t.calibration } : d));
+            if (Array.isArray(t.faults)) setData((d) => (d ? { ...d, faults: t.faults } : d));
         };
         const onState = (s) => apply(s?.tester);
         socket.on('state', onState);
@@ -116,6 +120,10 @@ export default function MaintenancePage() {
                 <section>
                     <StationLockPanel showHistory={false} onChanged={load} />
                 </section>
+            )}
+
+            {data && (
+                <FaultsPanel faults={data.faults || []} calibrations={data.calibration?.calibrations || []} onChanged={load} />
             )}
 
             <section>

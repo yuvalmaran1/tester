@@ -177,6 +177,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
         self.interface.get_calibration_results_handler = self._get_calibration_results_handler
         self.interface.get_maintenance_log_handler = self._get_maintenance_log_handler
         self.interface.add_maintenance_entry_handler = self._add_maintenance_entry_handler
+        self.interface.report_fault_handler = self._report_fault_handler
+        self.interface.resolve_fault_handler = self._resolve_fault_handler
         self.interface.maintenance_report_handler = self._maintenance_report_handler
         self.upstream_sync = UpstreamSyncManager(self.db, self.station_config, self.station_id)
         if config.ui is True:
@@ -303,7 +305,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
             return
         try:
             self.run()
-        except PermissionError as e:
+        except (PermissionError, Maintenance.StationFaultError) as e:
             self.logger.warning(f"Run refused: {e}")
 
     def _stop_run_handler(self):
@@ -528,6 +530,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
                 self.run()
             except CalibrationRequiredError as exc:
                 return {"code": 403, "data": str(exc)}
+            except Maintenance.StationFaultError as exc:
+                return {"code": 503, "data": str(exc)}
             return {"code": 200, "data": f"Running DUT {dut} Program {program}"}
 
         elif cmd == 'stop':

@@ -21,6 +21,17 @@ from datetime import datetime
 
 MANUAL_EVENT = 'maintenance_entry'
 RUN_EVENT = 'maintenance_run'
+FAULT_REPORTED = 'fault_reported'
+FAULT_RESOLVED = 'fault_resolved'
+FAULT_SCOPES = ('station', 'calibration')
+
+
+class StationFaultError(RuntimeError):
+    """Raised by ``Tester.run()`` while a whole-station fault is open (station out of service)."""
+
+    def __init__(self, message: str, faults: list[dict]):
+        super().__init__(message)
+        self.faults = faults
 CAL_EVENTS = {
     'calibration_state': 'calibration_state',
     'calibration_override': 'calibration_override',
@@ -36,6 +47,8 @@ STATION_EVENTS = {
 ENTRY_TYPES = (
     'maintenance_run',
     'manual',
+    'fault_reported',
+    'fault_resolved',
     'calibration_state',
     'calibration_override',
     'override_used',
@@ -48,6 +61,8 @@ ENTRY_TYPES = (
 TYPE_LABELS = {
     'maintenance_run': 'Maintenance run',
     'manual': 'Manual entry',
+    'fault_reported': 'Fault reported',
+    'fault_resolved': 'Fault resolved',
     'calibration_state': 'Calibration state',
     'calibration_override': 'Override granted',
     'override_used': 'Override used',
@@ -151,6 +166,28 @@ def build_log(db, station_id: str, start: str = '', end: str = '', types=None, c
                 'corrects': h.get('corrects_id') if h.get('corrects_id') is not None else details.get('corrects'),
                 'operator': h.get('operator') or '', 'run_id': None, 'result': '',
             })
+        elif etype == FAULT_REPORTED and 'fault_reported' in want and not category:
+            scope = details.get('scope', 'station')
+            out.append({
+                'id': f"fault-{h['id']}", 'entry_id': h['id'], 'fault_id': h['id'], 'time': t,
+                'type': 'fault_reported', 'type_label': TYPE_LABELS['fault_reported'],
+                'category': 'Fault',
+                'title': h.get('summary', ''), 'text': f"Fault #{h['id']}: {_fault_text(details)}",
+                'asset': h.get('asset') or details.get('asset', ''), 'scope': scope,
+                'calibration': details.get('calibration', ''),
+                'operator': h.get('operator') or '', 'run_id': None, 'result': 'failed',
+            })
+        elif etype == FAULT_RESOLVED and 'fault_resolved' in want and not category:
+            fid = h.get('corrects_id') if h.get('corrects_id') is not None else details.get('fault_id')
+            out.append({
+                'id': f"fault-resolved-{h['id']}", 'entry_id': h['id'], 'fault_id': fid, 'time': t,
+                'type': 'fault_resolved', 'type_label': TYPE_LABELS['fault_resolved'],
+                'category': 'Fault',
+                'title': h.get('summary', ''),
+                'text': f"Fault #{fid} resolved: {details.get('resolution', '')}",
+                'asset': h.get('asset') or details.get('asset', ''),
+                'operator': h.get('operator') or '', 'run_id': None, 'result': '',
+            })
         elif etype in CAL_EVENTS and CAL_EVENTS[etype] in want and not category:
             typ = CAL_EVENTS[etype]
             out.append({
@@ -194,6 +231,65 @@ def build_log(db, station_id: str, start: str = '', end: str = '', types=None, c
 
     out.sort(key=lambda e: (e['time'], e['id']), reverse=True)
     return out
+
+
+def _fault_text(details: dict) -> str:
+    where = ('whole station' if details.get('scope', 'station') == 'station'
+             else f"tests requiring {details.get('calibration_name') or details.get('calibration')}")
+    return f"{details.get('description', '')} (blocks {where})"
+
+
+def collect_faults(ops) -> list[dict]:
+    """Every fault reported on a station, oldest first, with its resolution if any.
+
+    *ops* are maintenance_operations rows (``db.list_maintenance_operations``).
+    """
+    faults, by_id = [], {}
+    for h in sorted(ops, key=lambda o: o['id']):
+        details = h.get('details') or {}
+        if h.get('event_type') == FAULT_REPORTED:
+            f = {
+                'id': h['id'], 'reported_at': _norm_time(h.get('timestamp')), 'reported_by': h.get('operator') or '',
+                'asset': h.get('asset') or details.get('asset', ''), 'description': details.get('description', ''),
+                'scope': details.get('scope', 'station'), 'calibration': details.get('calibration', ''),
+                'calibration_name': details.get('calibration_name', ''),
+                'open': True, 'resolved_at': '', 'resolved_by': '', 'resolution': '', 'after_run_id': 0,
+            }
+            faults.append(f)
+            by_id[f['id']] = f
+        elif h.get('event_type') == FAULT_RESOLVED:
+            fid = h.get('corrects_id') if h.get('corrects_id') is not None else details.get('fault_id')
+            f = by_id.get(fid)
+            if f is not None and f['open']:
+                f.update(open=False, resolved_at=_norm_time(h.get('timestamp')),
+                         resolved_by=h.get('operator') or '', resolution=details.get('resolution', ''),
+                         after_run_id=int(details.get('after_run_id') or 0))
+    return faults
+
+
+def validate_fault(data: dict, calibrations: dict) -> tuple[dict | None, str]:
+    """Check a fault report; *calibrations* maps declared calibration ids to names."""
+    data = data or {}
+    description = str(data.get('description') or '').strip()
+    asset = str(data.get('asset') or '').strip()[:200]
+    scope = str(data.get('scope') or 'station').strip()
+    calibration = str(data.get('calibration') or '').strip()
+    if not asset:
+        return None, 'Name the faulty instrument or asset'
+    if not description:
+        return None, 'Describe the fault'
+    if len(description) > MAX_TEXT:
+        return None, f'Description is longer than {MAX_TEXT} characters'
+    if scope not in FAULT_SCOPES:
+        return None, f"Unknown scope '{scope}'"
+    if calibration and calibration not in calibrations:
+        return None, f"Unknown calibration '{calibration}'"
+    if scope == 'calibration' and not calibration:
+        return None, 'Pick the calibration or self-test whose tests the fault blocks'
+    details = {'description': description, 'asset': asset, 'scope': scope, 'calibration': calibration}
+    if calibration:
+        details['calibration_name'] = calibrations[calibration]
+    return details, ''
 
 
 def validate_entry(data: dict, categories: list[str]) -> tuple[dict | None, str]:
@@ -360,6 +456,28 @@ def render_pdf(*, entries: list[dict], calibrations: list[dict], station: dict, 
     # Station Lock / Demo status banner
     lock_status = str(station.get('lock_status') or '')
     lock_details = station.get('lock_details') or {}
+    for f in station.get('open_faults') or []:
+        whole = f.get('scope') == 'station'
+        fg, bg, border = (('#991b1b', '#fef2f2', '#dc2626') if whole else ('#92400e', '#fffbeb', '#d97706'))
+        f_title = ParagraphStyle(f"MFT{f['id']}", parent=body, fontName=bold, fontSize=8.8, leading=10.5,
+                                 textColor=colors.HexColor(fg))
+        f_body = ParagraphStyle(f"MFB{f['id']}", parent=body, fontSize=7.6, leading=9.5, textColor=colors.HexColor(fg))
+        title = (f"STATION OUT OF SERVICE - OPEN FAULT #{f['id']}" if whole
+                 else f"OPEN FAULT #{f['id']} - BLOCKS TESTS REQUIRING {(f.get('calibration_name') or f.get('calibration') or '').upper()}")
+        story.extend([
+            Table([[[
+                Paragraph(escape(_pdf_text(title)), f_title),
+                Paragraph(escape(_pdf_text(f"{f.get('asset', '')}: {f.get('description', '')} "
+                                           f"(reported by {f.get('reported_by') or 'unknown'} at "
+                                           f"{str(f.get('reported_at', ''))[:16]})")), f_body),
+            ]]], colWidths=[content_width], style=TableStyle([
+                ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor(bg)),
+                ('BOX', (0, 0), (-1, -1), 1.2, colors.HexColor(border)),
+                ('LEFTPADDING', (0, 0), (-1, -1), 3.5 * mm), ('RIGHTPADDING', (0, 0), (-1, -1), 3.5 * mm),
+                ('TOPPADDING', (0, 0), (-1, -1), 1.8 * mm), ('BOTTOMPADDING', (0, 0), (-1, -1), 1.8 * mm),
+            ])),
+            Spacer(1, 2.5 * mm),
+        ])
     if is_demo:
         b_title = ParagraphStyle('MBT', parent=body, fontName=bold, fontSize=8.8, leading=10.5, textColor=colors.HexColor('#991b1b'))
         b_body = ParagraphStyle('MBB', parent=body, fontSize=7.6, leading=9.5, textColor=colors.HexColor('#7f1d1d'))
@@ -505,6 +623,8 @@ def render_pdf(*, entries: list[dict], calibrations: list[dict], station: dict, 
         type_colors = {
             'maintenance_run': ('#4f46e5', '#eef2ff'),
             'manual': ('#0284c7', '#f0f9ff'),
+            'fault_reported': ('#dc2626', '#fef2f2'),
+            'fault_resolved': ('#059669', '#ecfdf5'),
             'calibration_state': ('#d97706', '#fffbeb'),
             'calibration_override': ('#e11d48', '#fff1f2'),
             'override_used': ('#e11d48', '#fff1f2'),

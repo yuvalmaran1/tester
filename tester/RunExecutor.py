@@ -258,6 +258,7 @@ class RunExecutorMixin:
             if self.active_program.needs_serial_input and not self.serial_number:
                 raise ValueError("serial number is required")
 
+            self._check_station_faults_for_run()
             self._check_calibrations_for_run()
 
             self.running = True
