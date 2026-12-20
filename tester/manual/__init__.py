@@ -246,7 +246,7 @@ def _limits(tol) -> str:
     return ", ".join(f"{k}={v}" for k, v in tol.items())
 
 
-def _test_notes(tc: dict) -> str:
+def _test_notes(tc: dict, cal_names: dict | None = None) -> str:
     notes = []
     if tc.get("infoonly"):
         notes.append("information only")
@@ -256,14 +256,83 @@ def _test_notes(tc: dict) -> str:
         notes.append(f"retried up to {tc['retry']}x")
     if tc.get("skip"):
         notes.append("skipped by default")
+    if tc.get("requires"):
+        notes.append(_needs(tc["requires"], cal_names))
     return ", ".join(notes)
+
+
+def _needs(requires, cal_names: dict | None) -> str:
+    ids = [requires] if isinstance(requires, str) else list(requires or [])
+    return "needs " + " and ".join((cal_names or {}).get(i, i) for i in ids)
+
+
+def _validity(cal: dict) -> str:
+    parts = []
+    if cal.get("valid_days") is not None:
+        parts.append(f"{cal['valid_days']:g} day{'' if cal['valid_days'] == 1 else 's'}")
+    if cal.get("valid_runs") is not None:
+        parts.append(f"{cal['valid_runs']} production run{'' if cal['valid_runs'] == 1 else 's'}")
+    text = " or ".join(parts)
+    soon = []
+    if cal.get("lead_days"):
+        soon.append(f"{cal['lead_days']:g} days")
+    if cal.get("lead_runs"):
+        soon.append(f"{cal['lead_runs']} runs")
+    if soon:
+        text += f" (due soon {' / '.join(soon)} before)"
+    return text
+
+
+def _calibration_users(data: dict, cal_id: str) -> list[str]:
+    users = []
+    for dut in data.get("duts", []):
+        for prog in dut.get("programs", []):
+            if cal_id in (prog.get("requires") or []):
+                users.append(f"program {prog.get('name', '')}")
+        for suite in dut.get("testsuites", []):
+            if cal_id in (suite.get("requires") or []):
+                users.append(f"suite {suite.get('name', '')}")
+            users += [f"test {tc.get('name', '')}" for tc in suite.get("testcases", [])
+                      if cal_id in (tc.get("requires") or [])]
+    return users
+
+
+def calibrations_flowables(data: dict, styles):
+    """Calibrations / self-tests / verifications declared in duts.json, and the maintenance log categories."""
+    from ..Maintenance import DEFAULT_MAINTENANCE_CATEGORIES
+    cals = data.get("calibrations") or []
+    flow = [_Heading("Calibrations and self-tests", styles["h2"], 1)]
+    if not cals:
+        flow.append(Paragraph("This tester declares no calibrations or self-tests: no test depends on station "
+                              "maintenance, and reports show <b>No Calibration Required</b>.", styles["body"]))
+    else:
+        flow.append(Paragraph(
+            "Station maintenance that must be valid before the tests that need it can run. Each is performed by "
+            "the program shown and stays valid for the period shown after it last passed on the station "
+            "(see <i>Calibration, self-tests and station maintenance</i>).", styles["body"]))
+        rows = [["Name", "Kind", "Performed by", "Valid for", "Needed by"]]
+        for c in cals:
+            users = _calibration_users(data, c.get("id"))
+            rows.append([f"<b>{_text(c.get('name') or c.get('id', ''))}</b>"
+                         + (f"<br/>{_text(c['description'])}" if c.get("description") else ""),
+                         _text(run_kind_label(c.get("kind") or "calibration")),
+                         _text(f"{c.get('program', '')} ({c.get('dut', '')})"),
+                         _text(_validity(c)), _text(", ".join(users) or "-")])
+        flow.append(_table(rows, styles, col_widths=[0.24 * TEXT_W, 0.12 * TEXT_W, 0.2 * TEXT_W,
+                                                     0.2 * TEXT_W, 0.24 * TEXT_W]))
+    cats = data.get("maintenance_categories") or list(DEFAULT_MAINTENANCE_CATEGORIES)
+    flow += [Spacer(1, 6), Paragraph("<b>Maintenance log categories:</b> " + _text(", ".join(cats)) + ".",
+                                     styles["body"])]
+    return flow
 
 
 def duts_flowables(duts_path: Path, styles):
     data = json.loads(duts_path.read_text(encoding="utf-8-sig"))
+    cal_names = {c.get("id"): c.get("name") or c.get("id") for c in data.get("calibrations") or []}
     flow = [PageBreak(), _Heading("Devices and test programs", styles["h1"], 0),
             Paragraph("The devices this tester can test, their test programs, and every test with its limits. "
                       "A unit passes a test when the measured value is within the limits shown.", styles["body"])]
+    flow += calibrations_flowables(data, styles)
     for dut in data.get("duts", []):
         flow.append(_Heading(dut.get("name", "Device"), styles["h2"], 1))
         info = [["Description", _text(dut.get("description", ""))],
@@ -298,6 +367,8 @@ def duts_flowables(duts_path: Path, styles):
                 notes.append("administrators only")
             if prog.get("retry"):
                 notes.append(f"repeated up to {prog['retry']}x on failure")
+            if prog.get("requires"):
+                notes.append(_needs(prog["requires"], cal_names))
             rows.append([f"<b>{_text(prog.get('name', ''))}</b>", _text(prog.get("description", "")),
                          _text(", ".join(names)), _text(", ".join(notes))])
         flow += [Paragraph("<b>Test programs</b>", styles["body"]),
@@ -309,10 +380,13 @@ def duts_flowables(duts_path: Path, styles):
             if suite.get("retry"):
                 parts.append(Paragraph(_text(f"The whole suite is repeated up to {suite['retry']} times if a test fails."),
                                        styles["small"]))
+            if suite.get("requires"):
+                parts.append(Paragraph(_text(f"Every test in this suite {_needs(suite['requires'], cal_names)}."),
+                                       styles["small"]))
             rows = [["Test", "Limits", "Unit", "Notes"]]
             for tc in suite.get("testcases", []):
                 rows.append([_text(tc.get("name", "")), _text(_limits(tc.get("tolerance"))),
-                             _text(tc.get("unit", "")), _text(_test_notes(tc))])
+                             _text(tc.get("unit", "")), _text(_test_notes(tc, cal_names))])
             parts.append(_table(rows, styles, col_widths=[0.38 * TEXT_W, 0.22 * TEXT_W, 0.1 * TEXT_W, 0.3 * TEXT_W]))
             # Keep short suites on one page; long ones may break (the header row repeats)
             flow += [KeepTogether(parts)] if len(rows) < 12 else parts
@@ -336,8 +410,8 @@ def station_flowables(station_cls, styles):
     from ..StationConfig import station_schema
     schema = station_schema(station_cls)
     flow = [PageBreak(), _Heading("Station settings", styles["h1"], 0),
-            Paragraph("Each station has its own settings (instrument addresses, ports, calibration values). "
-                      "They are entered by an administrator in <b>Admin Panel - Station Settings</b> "
+            Paragraph("Each station has its own settings (instrument addresses, ports and similar). "
+                      "They are entered by an administrator on the <b>Station Settings</b> page "
                       "or on the setup screen of a new installation.", styles["body"])]
     rows = [["Setting", "Description", "Default", "Allowed values"]]
     for name, prop in schema.get("properties", {}).items():

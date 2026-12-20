@@ -42,7 +42,7 @@ RUNNING = """\
 The **Dashboard** page is used to run tests.
 
 1. Select the **Device Under Test** and the **Test Program** at the top of the page.
-2. Scan or type the **Unit Serial Number** of the unit being tested (not needed if the program assigns serial numbers automatically).
+2. Scan or type the **Unit Serial Number** of the unit being tested. It is not needed when the program assigns serial numbers automatically, or for station maintenance programs (calibrations, self-tests and verifications) unless they ask for one.
 3. If the program has settings (the **Program Attributes** panel), check or change them.
 4. Administrators may optionally clear the check box of individual tests or an entire test suite to skip them. Click a suite header row to collapse or expand its test cases.
 5. Press **Run**.
@@ -50,6 +50,14 @@ The **Dashboard** page is used to run tests.
 During the run the results table groups tests under collapsible suite headers, showing each suite's aggregate result badge alongside each test's measured value, limits, and result. The progress bar shows how many tests are done, and the counters show how many passed, failed, had an error or were skipped. Press **Stop** to abort the run.
 
 Some tests ask for an action (for example connecting a cable or entering a value). A dialog appears in the browser - follow the instructions and press the requested button. The test waits until you answer.
+
+## When Run is not available
+
+The **Run** button is disabled, and a message above the results table says why, when:
+
+- **Serial number required** - enter the unit serial number.
+- **Run blocked: required calibration not valid** - a calibration or self-test the program needs has expired, failed, or has not been done on this station. Run the calibration or self-test program it names (see *Calibration, self-tests and station maintenance*), or ask an administrator.
+- **Station out of service** - a fault has been reported on the station (for example a faulty instrument). No tests can run until the fault is resolved on the **Maintenance** page.
 
 ## Results
 
@@ -64,7 +72,50 @@ Some tests ask for an action (for example connecting a cable or entering a value
 | INFOONLY | The value is recorded for information only and does not affect the result. |
 | ABORTED | The run was stopped. |
 
-The run passes only if no test failed, had an error, or was aborted, and no tests were manually skipped by the operator. Some tests are retried automatically after a failure; the comment then says on which attempt the test passed.
+The run passes only if no test failed, had an error, or was aborted, and no tests were manually skipped by the operator. Some tests are retried automatically after a failure; the comment then says on which attempt the test passed. When a run stops early, the reason is recorded (stopped by the operator, a test that stops the run on failure, or an error).
+"""
+
+MAINTENANCE = """\
+# Calibration, self-tests and station maintenance
+
+Some tests can only be trusted when the station itself has been checked. The tester keeps track of three kinds of station maintenance, each performed by an ordinary test program:
+
+| Kind | Purpose |
+|---|---|
+| Calibration | Calibrating a station instrument or fixture (for example measuring a power supply's error). |
+| Self-test | A quick check that the instruments and fixture work, often required once a day. |
+| Verification | Testing a reference (golden) unit to confirm the station measures correctly. |
+
+Each one stays valid for a number of days and/or production runs after its program last **passed on this station**. The programs and tests that need it are blocked once it expires, fails, or has never been done. The calibrations and self-tests of this tester, and what needs them, are listed in the *Devices and test programs* chapter.
+
+## Status on the Dashboard
+
+Below the serial number, the Dashboard shows the state of every calibration and self-test: how many days or runs are left, and which ones the selected program needs. A calibration that is **due soon** is shown in amber - plan to repeat it. When one the program needs is not valid, the run is blocked and the message names it.
+
+To renew a calibration or self-test, select the device and program that performs it (named in the message and in the *Devices and test programs* chapter) and run it. When it passes, the blocked programs can run again. Calibration programs may be restricted to administrators.
+
+## The Maintenance page
+
+The **Maintenance** page in the side bar shows:
+
+- **Faults** - open faults, and the form to report a new one (see below).
+- **Calibration and self-test** - one card per calibration and self-test with its state, last pass, expiry and runs left.
+- **Add a maintenance entry** - record work done on the station: pick a category, describe what was done, and optionally enter the serial of the instrument or fixture. Entries are recorded with your name and the time and cannot be changed; to correct one, add a new entry.
+- **Maintenance log** - everything that happened on the station, newest first: calibration, self-test and verification runs, calibration state changes, administrator overrides, faults, manual entries, and station lock events. Filter it by type, category and date.
+
+**View report (PDF)** prints the station status and the log for the selected period.
+
+## Reporting a faulty instrument
+
+When an instrument or the fixture is faulty, report it so nobody tests with it:
+
+1. Open the **Maintenance** page.
+2. Under **Faults**, enter the faulty instrument or asset (for example *DMM SN-1234*) and what is wrong.
+3. Choose what it blocks: **the whole station** (out of service - no test can run) or **only tests that require a calibration** (pick the calibration or self-test that depends on the instrument).
+4. Optionally pick a calibration or self-test that must pass again after the repair.
+5. Press **Report fault**.
+
+The Dashboard then shows the fault in red and refuses the affected runs. When the instrument is repaired or replaced, enter what was done next to the fault and press **Resolve**. If a calibration or self-test was linked, run it again: the blocked tests are released once it passes. Both the report and the resolution stay in the maintenance log.
 """
 
 RESULTS = """\
@@ -72,10 +123,20 @@ RESULTS = """\
 
 Every run is saved with the serial number, the operator, the test station, the date, all results and the run log.
 
-- The **Runs** page lists all runs. Open a run to view its report, or download it as HTML or PDF. If a run was stopped early, hover over its result to see why.
-- The **Tests** page shows the values of one or more tests across many runs, with a histogram - useful to see trends and how close units are to their limits. You can filter by test station.
+- The **Runs** page lists all runs. Filter the columns by device, program, kind (production, calibration, self-test, verification), serial number, operator, station or result. Open a run to view its report, or download it as HTML or PDF. If a run was stopped early, hover over its result to see why.
+- The **Tests** page shows the values of one or more tests across many runs, with a histogram - useful to see trends and how close units are to their limits. You can filter by program, device, station, run kind, result and date.
 
-PDF reports use a portrait A4 layout with all summary, DUT, program, and station traceability metadata on page 1 and suite-grouped detailed test results starting on page 2. Each report shows a **Config Hash**, **Station Hash**, Station Lock verification status (or Demo Mode watermark when run in Demo Mode), and the software/framework versions that ran the test.
+PDF reports use a portrait A4 layout with all summary, DUT, program, and station traceability metadata on page 1 and suite-grouped detailed test results starting on page 2. Each report shows a **Config Hash**, **Station Hash**, and the software/framework versions that ran the test.
+
+## Calibration and Self-test section
+
+Every report has a **Calibration and Self-test** table showing the state of the station when the run started:
+
+- One row per calibration and self-test, with its result (PASS, EXPIRED, FAIL or NOT DONE), whether this program required it, the run that last passed it with its date and operator, and the days or runs that were left.
+- A **Station lock** row showing who locked the station and when.
+- When the tester has no calibrations, or the program needs none, the section says **No Calibration Required**.
+
+A run that was allowed through an administrator override is marked **INVALID** with the reason. Reports of runs on an unlocked or changed (drifted) station carry a warning banner at the top, and runs in Demo Mode are watermarked *DEMO*; such results must not be used to accept units.
 """
 
 NOT_READY = """\
@@ -104,7 +165,11 @@ The **Station Settings** page in the side bar shows the settings of this station
 
 ## Station lock
 
-The **Station Lock** page lets an administrator seal the station's active files, versions, and configuration hashes. While locked, station settings and DUT edits are blocked, and every report is stamped as verified (or flags any detected drift).
+At the top of the **Maintenance** page an administrator can lock (seal) the station after its configuration has been verified, with an optional qualification note. Locking records the active files, versions and configuration hashes. While locked, station settings and DUT edits are blocked. Every report lists the lock in its *Calibration and Self-test* table; if files or settings change after locking, the station is shown as drifted and reports carry a warning that their results must not be used to accept units. Unlock, change, and lock again to qualify a new configuration. Lock, unlock and drift events appear in the maintenance log.
+
+## Calibration override
+
+When a run is blocked because a required calibration is not valid, an administrator can press **Override once...** on the Dashboard and enter a reason. Only the next run of the selected program is allowed. That run is marked **INVALID** - it can never pass - and the override, with its reason and the administrator's name, is recorded in the maintenance log and in the run report. A fault that puts the whole station out of service cannot be overridden; resolve it instead.
 
 ## Manual controls
 
@@ -112,7 +177,7 @@ Administrators see a **Manual Control** section in the side bar for directly ope
 
 ## Clearing the database
 
-**Clear Database** (in the *Danger Zone*) permanently deletes all runs and results. Operator accounts are kept. Type **DELETE** to confirm. Make a copy of the data folder first if the results may still be needed.
+**Clear Database** (in the *Danger Zone*) permanently deletes all runs and results. Operator accounts and the maintenance log are kept. Because calibrations and self-tests are valid only from their last passing run, they all become *Never done* and must be run again before production. Type **DELETE** to confirm. Make a copy of the data folder first if the results may still be needed.
 
 ## Admin-only programs
 
@@ -121,6 +186,10 @@ Some programs (for example calibration) can only be run by administrators; they 
 ## DUT Editor
 
 Administrators also see a **DUT Editor** entry in the side bar. It shows the products (DUTs), their test suites, test cases and programs as a tree on the left; select an item to change it on the right. Use the **Add**, delete and move buttons above the tree, or drag items to reorder them — drag a test suite onto a program to add it to that program. Changes are only used after **Save & Apply**, which checks the configuration, keeps a backup of the previous one and reloads the programs. Items with a red mark have errors that must be fixed first. The editor cannot be used while a test is running.
+
+**Calibrations & self-tests**, above the tree, lists the station calibrations, self-tests and verifications: the program that performs each, and how many days and/or production runs a pass stays valid (with an optional *due soon* warning). Programs, suites and test cases choose what they need under **Requires**. The same section holds the **Maintenance log categories** offered when adding a maintenance entry; they are part of the tester configuration, so every station offers the same list.
+
+> The DUT configuration is part of the tester software and is replaced when the tester is upgraded. Use the editor to try changes; have permanent changes included in the next tester release.
 """
 
 TROUBLESHOOTING = """\
@@ -132,6 +201,9 @@ TROUBLESHOOTING = """\
 | The window shows *Stopped* | Note the message, press **Open data folder** and send the file in the *logs* folder to your administrator. Then start the tester again. |
 | *Tester initialization failed* | Check the instruments and cables, press **Retry initialization**. An administrator should check the station settings. |
 | A test always shows ERROR | Open the run log on the Dashboard for the reason, and check the instrument used by the test. |
+| *Run blocked: required calibration not valid* | Run the calibration or self-test named in the message (Dashboard, or the *Calibration and self-test* cards on the Maintenance page). If it is restricted to administrators, call one. |
+| *Station out of service* | An open fault blocks the station. See it under **Faults** on the Maintenance page; once the instrument is repaired, resolve the fault and repeat any calibration it names. |
+| A calibration shows *Failed* although it passed recently | A fault linked to it is open, or was resolved after its last pass - run it again. |
 | Forgotten password | An administrator can set a new password in the Admin Panel. |
 
 ## Data folder
@@ -139,11 +211,11 @@ TROUBLESHOOTING = """\
 All station data is kept in **%DATA_DIR%**:
 
 - *station.json* - the station settings (with backups of earlier versions),
-- *TestDB.db* - the test results database,
+- *TestDB.db* - the test results database, including the maintenance log,
 - *logs* - log files.
 
-This folder is kept when the tester is upgraded or uninstalled. Back it up regularly.
+This folder is kept when the tester is upgraded or uninstalled. Back it up regularly. When a new version changes the database layout, the previous database is first copied to *TestDB.pre-migration-<date>.bak* in the same folder.
 """
 
-OPERATOR_CHAPTERS = [STARTING, LOGIN, RUNNING, RESULTS, NOT_READY]
+OPERATOR_CHAPTERS = [STARTING, LOGIN, RUNNING, MAINTENANCE, RESULTS, NOT_READY]
 ADMIN_CHAPTERS = [ADMIN, TROUBLESHOOTING]

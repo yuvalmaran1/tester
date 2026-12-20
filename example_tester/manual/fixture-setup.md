@@ -14,4 +14,8 @@ The Smart Sensor Board is tested in the bed-of-nails fixture connected to the po
 
 ## Daily check
 
-At the start of each shift, run the **Quick Sanity** program on the golden sample (serial number *GOLDEN-01*). It must pass; otherwise do not test production units and call your supervisor.
+At the start of each day, select the **Test Station** device and run **Daily Self-Test**. Production programs are blocked until it has passed that day.
+
+Once a week - or when the Dashboard shows it as *due soon* - place the golden unit (serial number *SSB-GOLDEN-01*) in the fixture and run **Golden Unit Verification** on the **Smart Sensor Board**. Until it has passed, the sensor tests cannot run.
+
+If either check fails, do not test production units: report a fault on the **Maintenance** page and call your supervisor.

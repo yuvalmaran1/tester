@@ -77,11 +77,15 @@ def test_manual_contains_operator_chapters_custom_chapter_and_tester_data(tmp_pa
     from tester.manual import ManualConfig, build_manual
     (tmp_path / "duts.json").write_text(json.dumps({"duts": [{
         "name": "Board X", "description": "desc", "product_id": "PX-1",
-        "programs": [{"name": "Calib", "admin_only": True, "retry": 1, "testsuites": ["Rails"]}],
+        "programs": [{"name": "Calib", "admin_only": True, "retry": 1, "testsuites": ["Rails"]},
+                     {"name": "Prod", "requires": ["st"], "testsuites": ["Rails"]},
+                     {"name": "Self", "kind": "self_test", "testsuites": ["Rails"]}],
         "testsuites": [{"name": "Rails", "retry": 2, "testcases": [
             {"name": "3V3", "unit": "V", "tolerance": {"min": 3.2, "max": 3.4}, "abortonfailure": True},
             {"name": "FW", "tolerance": {"expected": "1.2"}, "retry": 3}]}],
-    }]}))
+    }], "calibrations": [{"id": "st", "name": "Morning check", "kind": "self_test", "dut": "Board X",
+                          "program": "Self", "valid_days": 1, "valid_runs": 500, "lead_runs": 50}],
+        "maintenance_categories": ["Pogo pins", "Laser service"]}))
     (tmp_path / "chapter.md").write_text("# Fixture & safety\n\n1. Wear **ESD** strap\n\n> careful\n")
 
     pdf = build_manual(tmp_path, tmp_path / "out" / "manual.pdf", name="Rig", version="2.0",
@@ -93,8 +97,19 @@ def test_manual_contains_operator_chapters_custom_chapter_and_tester_data(tmp_pa
     assert chapters[0] == "Starting the tester" and chapters[-1] == "Troubleshooting"
     assert chapters.index("Fixture & safety") < chapters.index("Devices and test programs")
     for expected in ("Rig User Manual", "Version 2.0", "3.2 to 3.4", "= 1.2", "stops the run if it fails",
-                     "retried up to 3x", "administrators only", "repeated up to 1x on failure", "UI theme"):
+                     "retried up to 3x", "administrators only", "repeated up to 1x on failure", "UI theme",
+                     "Reporting a faulty instrument", "needs Morning check", "1 day or 500 production runs",
+                     "due soon 50 runs before", "program Prod", "Pogo pins, Laser service"):
         assert expected in text, expected
+    assert chapters.index("Calibration, self-tests and station maintenance") < chapters.index("Results and reports")
+
+
+def test_manual_without_calibrations_says_none_required(tmp_path):
+    pymupdf = pytest.importorskip("pymupdf")
+    from tester.manual import build_manual
+    (tmp_path / "duts.json").write_text(json.dumps({"duts": [{"name": "B", "programs": [], "testsuites": []}]}))
+    text = " ".join(p.get_text() for p in pymupdf.open(build_manual(tmp_path, tmp_path / "m.pdf", name="R", version="1")))
+    assert "No Calibration Required" in text.replace("\n", " ") and "Fixture maintenance" in text
 
 
 def test_manual_route_and_state(make_tester, tmp_path, monkeypatch):

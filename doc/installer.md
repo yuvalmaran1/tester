@@ -98,11 +98,11 @@ Add a `manual` section to `installer.json` to generate a PDF user manual with ev
 The manual contains:
 
 1. A title page (name, version, publisher, date) and a table of contents; the PDF also has bookmarks.
-2. The framework's standard operator chapters: starting the tester, logging in, running a test, results and reports, what to do when the tester is not ready.
+2. The framework's standard operator chapters: starting the tester, logging in, running a test (including why Run may be blocked), calibration, self-tests and station maintenance (Dashboard status, Maintenance page and log, reporting and resolving faults), results and reports (including the Calibration and Self-test section), what to do when the tester is not ready.
 3. The tester's own `chapters`, in order (e.g. fixture set-up, safety, daily checks).
-4. **Devices and test programs**, generated from `duts.json`: each DUT with its image, its programs (admin-only and retry noted), and every test suite with each test's limits, unit and flags (information only, stops the run on failure, retries).
+4. **Devices and test programs**, generated from `duts.json`: the declared calibrations and self-tests (kind, performing program, validity, `description`, and what requires each) and the maintenance log categories, then each DUT with its image, its programs (kind, admin-only, retry and required calibrations noted), and every test suite with each test's limits, unit and flags (information only, stops the run on failure, retries, required calibrations). Write calibration `description`s for operators — they appear in the manual.
 5. **Station settings**, generated from the `StationConfig` model: title, description, default and allowed values of every setting (secrets are not shown).
-6. Administration and troubleshooting chapters, including the data folder location.
+6. Administration (operators, station settings, station lock, calibration override, manual controls, clearing the database, DUT editor) and troubleshooting chapters, including the data folder location.
 
 Write chapters in this markdown subset: `#`/`##`/`###` headings (each `#` starts a new page), paragraphs, `-` and `1.` lists, `**bold**`, `*italic*`, `` `code` ``, `> note` paragraphs, `|` tables and `![caption](image.png)` images (paths relative to the chapter file; PNG, JPG or SVG). Give `StationConfig` fields a `title` and `description` (`pydantic.Field`) so the settings table is readable.
 

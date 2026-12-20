@@ -477,7 +477,7 @@
             "dut": "Test Station",
             "program": "Daily Self-Test",
             "valid_days": 1,
-            "description": "Production programs require it (program-level requires)."
+            "description": "Instrument and fixture check; run it at the start of every day before production."
         },
         {
             "id": "psu_cal",
@@ -489,7 +489,7 @@
             "valid_runs": 1000,
             "lead_days": 7,
             "lead_runs": 100,
-            "description": "Required by the PSU rail tests (test-case-level requires); expires after 90 days or 1000 production runs."
+            "description": "Measures the power supply's voltage readback error; the rail tests correct their readings with it. Administrators only."
         },
         {
             "id": "golden_verify",
@@ -499,7 +499,7 @@
             "program": "Golden Unit Verification",
             "valid_days": 7,
             "lead_days": 1,
-            "description": "Required by the Sensors suite (suite-level requires)."
+            "description": "Checks the reference sensor by testing the golden unit (serial SSB-GOLDEN-01)."
         }
     ],
     "maintenance_categories": [
