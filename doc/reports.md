@@ -80,6 +80,14 @@ Program name, description, start time, and duration. If the operator modified sk
 
 Station ID, hostname, tester application version, framework version, Python version and operating system of the station that executed the run.
 
+### Calibration and Self-test
+
+The software release, each declared calibration's state at run start and the station lock (see the user guide, *Calibrations, self-tests and verifications*). Says *No Calibration Required* when none applies.
+
+### Reference Unit
+
+Only for verification runs on a registered reference (golden) unit: the unit's name and serial number, then one row per compared test with the measured value, reference value, difference, allowed difference and result. Reference values whose test was not run are listed as *NOT RUN*. Omitted for other runs.
+
 ### Program Attributes
 
 If the program has `attr` values, they are shown in a two-column table (Attribute / Value). These represent the parameter values that were active during the run (e.g. firmware version under test).

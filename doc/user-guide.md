@@ -467,6 +467,24 @@ The **Maintenance** page shows each calibration and self-test with its remaining
 
 Optionally link a calibration or self-test that must pass again after the repair. When it is fixed, anyone records what was done with **Resolve**; a linked calibration then stays *Failed* until its program passes in a run started after the resolution. Reports and resolutions are append-only maintenance log entries (*Fault reported* / *Fault resolved*), and open faults are printed at the top of the maintenance PDF. REST: `POST /api/maintenance/faults` `{asset, description, scope: station|calibration, calibration}`, `POST /api/maintenance/faults/<id>/resolve` `{resolution}`; open faults are in `GET /api/maintenance/log` (`faults`) and `state.tester.faults`.
 
+**Reference (golden) units.** Register each reference unit in `duts.json` with its known value for the tests it checks, and the allowed difference: `max_diff` in the test's unit, or `max_diff_pct` as a percentage of the reference value (set one):
+
+```jsonc
+"reference_units": [
+  { "serial_number": "SSB-GOLDEN-01", "dut": "Smart Sensor Board", "name": "Golden sensor board #1",
+    "references": [
+      { "suite": "Golden Unit Check", "test": "Golden Temperature Error", "value": 0.0, "max_diff": 1.2 },
+      { "test": "Supply current", "value": 42.0, "max_diff_pct": 5 }
+    ] }
+]
+```
+
+When a program with `kind: "verification"` runs on a registered reference unit (same DUT and serial number), each numeric result that has a reference value is also compared with it, **in addition to** its normal limits. A result outside the allowed difference fails, so the verification fails and the calibration it performs is not renewed. A test with no limits of its own (`infoonly`) is decided by its reference alone. `suite` is optional; without it the reference matches the test in any suite, and a reference naming the suite wins. A reference on a result that is not numeric makes that result ERROR.
+
+When a DUT has reference units, its verification programs only run on one of them: the dashboard offers a **Reference Unit** picker instead of the serial number box, and `run()` refuses any other serial number (`ReferenceUnitError`, a `ValueError`; REST `/req/` returns `400`). DUTs without reference units run verification programs as before. Production, calibration and self-test programs never compare with reference values.
+
+Each verification run on a reference unit stores what was compared (`runs.reference`: the unit, and per test the measured value, reference value, difference, allowed difference and result, plus reference values whose test was not run), synced upstream with the run. Its report has a **Reference Unit** table after the calibration table. Reference units are edited in the DUT Editor under **Calibrations & self-tests**; saving checks that the DUT and every test exist.
+
 Test code reads calibration results, which are the ordinary test results of the last passing calibration run:
 
 ```python
@@ -477,7 +495,7 @@ cal = Calibrations().get('dmm')                          # run_id, passed_at, re
 state = Calibrations().status('dmm').state               # ok, due_soon, expired, failed, unknown
 ```
 
-`example_tester/` has a working setup: a daily self-test and an admin-only PSU calibration on a "Test Station" pseudo-DUT, a golden-unit verification, `requires` at program, suite and test-case level, and `VoltageRailTest` (`example_tester/tests/power_tests.py`) correcting its reading with the calibration's results.
+`example_tester/` has a working setup: a daily self-test and an admin-only PSU calibration on a "Test Station" pseudo-DUT, a golden-unit verification with a registered reference unit, `requires` at program, suite and test-case level, and `VoltageRailTest` (`example_tester/tests/power_tests.py`) correcting its reading with the calibration's results.
 
 ### Software release check and station lock
 

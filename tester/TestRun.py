@@ -42,6 +42,7 @@ class TestRun:
         self.lock_details = {}        # locked_by, locked_at, note, deviations
         self.calibrations = {}        # {'items': [...], 'invalid': bool, 'override': {...}|None}
         self.software = {}            # release check at run start: state, version, release_hash, deviations
+        self.reference = {}           # reference unit used by a verification run: serial_number, name, checks
 
     def start(self):
         self.start_date = datetime.now(tz=None)
@@ -140,5 +141,6 @@ class TestRun:
         run.lock_details = d.get('lock_details') or {}
         run.calibrations = d.get('calibrations') or {}
         run.software = d.get('software') or {}
+        run.reference = d.get('reference') or {}
 
         return run

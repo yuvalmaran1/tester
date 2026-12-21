@@ -519,6 +519,32 @@ function validateCalibrations(model, err, warn) {
             });
         }
     }
+    const refUnits = model.reference_units || [];
+    const seenUnits = new Set();
+    refUnits.forEach((u, i) => {
+        const label = `Reference unit '${u.serial_number || u.name || i + 1}'`;
+        if (!String(u.serial_number ?? '').trim()) err(CAL_KEY, `${label}: serial number is empty`);
+        const dut = model.duts.find((d) => d.name === u.dut);
+        if (!dut) err(CAL_KEY, `${label}: select its DUT`);
+        const k = `${u.dut}\u0000${u.serial_number}`;
+        if (seenUnits.has(k)) err(CAL_KEY, `${label} is declared twice for DUT '${u.dut}'`);
+        seenUnits.add(k);
+        const refs = u.references || [];
+        if (!refs.length) err(CAL_KEY, `${label}: add at least one reference value`);
+        refs.forEach((r) => {
+            if (!r.test) { err(CAL_KEY, `${label}: a reference value has no test`); return; }
+            if (dut && !dut.testsuites.some((s) => (!r.suite || s.name === r.suite) && s.testcases.some((t) => t.name === r.test))) {
+                err(CAL_KEY, `${label}: no test '${r.test}' in DUT '${u.dut}'`);
+            }
+            if (!isNum(r.value)) err(CAL_KEY, `${label}, '${r.test}': reference value must be a number`);
+            const hasAbs = r.max_diff !== undefined, hasPct = r.max_diff_pct !== undefined;
+            if (hasAbs === hasPct) err(CAL_KEY, `${label}, '${r.test}': set one allowed difference`);
+            else if (!(isNum(hasAbs ? r.max_diff : r.max_diff_pct) && (hasAbs ? r.max_diff : r.max_diff_pct) >= 0)) {
+                err(CAL_KEY, `${label}, '${r.test}': allowed difference must be a non-negative number`);
+            }
+        });
+        if (dut && !dut.programs.some((p) => p.kind === 'verification')) warn(CAL_KEY, `${label}: DUT '${u.dut}' has no verification program`);
+    });
     const cals = model.calibrations || [];
     const ids = new Set();
     cals.forEach((c) => {
@@ -558,7 +584,7 @@ function validateCalibrations(model, err, warn) {
 export function keyForPath(model, path) {
     let cur = model;
     let key = null;
-    if (['calibrations', 'maintenance_categories'].includes((path || [])[0])) return CAL_KEY;
+    if (['calibrations', 'maintenance_categories', 'reference_units'].includes((path || [])[0])) return CAL_KEY;
     for (const seg of path || []) {
         if (seg === 'sn_generator') return key ? `${key}:sn` : null;
         cur = cur?.[seg];

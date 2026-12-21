@@ -82,6 +82,7 @@ class RunExecutorMixin:
             test_case.result.comment = str(exc)
             test_case.result.result = TestResult.TestEval.ERROR
             self.logger.error(f"Test '{test_case.config.name}' escaped execution protection: {exc}")
+        self._apply_reference_check(test_case)
 
     @staticmethod
     def _reset_result(result: TestResult):
@@ -100,6 +101,81 @@ class RunExecutorMixin:
         while not self.abort_run and time.monotonic() < end:
             time.sleep(min(0.1, end - time.monotonic()))
         return not self.abort_run
+
+    # ── reference (golden) units ─────────────────────────────────────────────
+
+    def _reference_unit_for_run(self, serial_number: str):
+        """The registered reference unit this run compares against, or None.
+
+        Only verification programs compare against reference units. When reference
+        units are declared for the active DUT, a verification program only runs on
+        one of them (:class:`ReferenceUnitError` otherwise).
+        """
+        from .ReferenceUnits import ReferenceUnitError, find_unit, units_for_dut
+        if self.active_program is None or self.active_program.kind != 'verification':
+            return None
+        dut = self.active_dut.name
+        units = units_for_dut(getattr(self, 'reference_units', []), dut)
+        if not units:
+            return None
+        unit = find_unit(units, dut, serial_number)
+        if unit is None:
+            known = ', '.join(u.serial_number for u in units)
+            raise ReferenceUnitError(
+                f"'{serial_number or '(no serial number)'}' is not a registered reference unit for "
+                f"DUT '{dut}' (registered: {known})")
+        return unit
+
+    def _start_reference_checks(self) -> None:
+        """Pick the reference unit for this run and start its record in ``runs.reference``."""
+        self._reference_unit = None
+        self.test_run.reference = {}
+        unit = self._reference_unit_for_run(self.serial_number)
+        if unit is None:
+            return
+        self._reference_unit = unit
+        self.test_run.reference = {
+            'serial_number': unit.serial_number, 'name': unit.name, 'dut': unit.dut,
+            'checks': [], 'failed': 0, 'not_run': [],
+        }
+        self._update_reference_not_run()
+        self.logger.info(f"Reference unit '{unit.label}': {len(unit.references)} reference value(s) "
+                         f"compared in addition to the test limits")
+
+    def _apply_reference_check(self, test_case: TestCase) -> None:
+        """Compare a just-executed test result with the reference unit's value, if it has one."""
+        unit = getattr(self, '_reference_unit', None)
+        result = getattr(test_case, 'result', None)
+        if unit is None or result is None or getattr(result, 'role', 'testcase') != 'testcase' \
+                or self.test_run is None:
+            return
+        from .ReferenceUnits import check_result
+        ref = unit.reference_for(result.suite, result.name)
+        if ref is None:
+            return
+        rec = check_result(ref, result)
+        if rec is None:
+            return
+        info = self.test_run.reference
+        checks = [c for c in info.get('checks', [])
+                  if not (c['suite'] == rec['suite'] and c['test'] == rec['test'])]
+        checks.append(rec)
+        info['checks'] = checks
+        info['failed'] = sum(1 for c in checks if not c['ok'])
+        self._update_reference_not_run()
+        if not rec['ok']:
+            self.logger.warning(f"Reference check failed for '{result.name}': {result.comment}")
+
+    def _update_reference_not_run(self) -> None:
+        unit = getattr(self, '_reference_unit', None)
+        if unit is None:
+            return
+        info = self.test_run.reference
+        done = {(c['suite'], c['test']) for c in info.get('checks', [])}
+        info['not_run'] = [
+            {'suite': r.suite, 'test': r.test} for r in unit.references
+            if not any(r.matches(s, t) for s, t in done)
+        ]
 
     def _record_result(self, result: TestResult, run_id):
         """Persist a result, or hold it back while a suite/program attempt may still be retried."""
@@ -258,6 +334,9 @@ class RunExecutorMixin:
             if self.active_program.needs_serial_input and not self.serial_number:
                 raise ValueError("serial number is required")
 
+            if self.active_program.sn_generator is None:
+                self._reference_unit_for_run(self.serial_number)
+
             self._check_station_faults_for_run()
             self._check_calibrations_for_run()
 
@@ -313,6 +392,7 @@ class RunExecutorMixin:
             self.attachment.set_run(None)
             self.metadata.set_run(None)
             self._run_calibration_override = None
+            self._reference_unit = None
             try:
                 self.refresh_calibrations(emit=False)
             except Exception as cal_exc:
@@ -350,6 +430,7 @@ class RunExecutorMixin:
                 self.logger.error(f"Serial number generator failed: {exc}")
 
         self.test_run.serial_number = self.serial_number
+        self._start_reference_checks()
         self.test_run.config_hash = self.config_hash
         self.test_run.station_config_hash = self.station_config_hash
         self.test_run.station_id = self.station_id
