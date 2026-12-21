@@ -1490,6 +1490,9 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin,
 
     def _perform_process_exit(self) -> None:
         """Stop background services, close hardware best-effort, and terminate process."""
+        # First: a requested exit is clean even if closing the hardware stalls and the
+        # desktop launcher's failsafe timer ends the process before we get further.
+        self._mark_clean_shutdown()
         try:
             if hasattr(self, 'upstream_sync') and self.upstream_sync is not None:
                 self.upstream_sync.stop()
@@ -1500,7 +1503,6 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin,
                 self._close(self.assets)
         except Exception:
             pass
-        self._mark_clean_shutdown()
         os._exit(0)
 
     def _shutdown_app_handler(self, body: dict | None = None) -> tuple[dict, int]:

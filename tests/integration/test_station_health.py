@@ -234,3 +234,14 @@ def test_postgres_health_rollups():
         assert db.schema_status()["database"] == 2
     finally:
         db.close()
+
+
+def test_requested_exit_marks_a_clean_shutdown_before_closing_hardware(headless_tester, monkeypatch):
+    marker = headless_tester._health_marker_path()
+    seen = {}
+    monkeypatch.setattr(type(headless_tester), "_close",
+                        lambda self, assets: seen.setdefault("marker_at_close", os.path.isfile(marker)), raising=False)
+    headless_tester.assets = {}
+    monkeypatch.setattr(os, "_exit", lambda code: seen.setdefault("exit", code))
+    headless_tester._perform_process_exit()
+    assert seen == {"marker_at_close": False, "exit": 0}
