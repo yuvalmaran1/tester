@@ -58,6 +58,8 @@ The report header shows:
 - Framework (library) version recorded when the run executed
 - Date and time the report was generated
 
+The run's start time is shown with the station's UTC offset (e.g. *UTC+02:00*) when the run recorded one (runs made with framework schema version 1 or later).
+
 ### Summary statistics
 
 Six stat cards across the top:

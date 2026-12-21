@@ -6,7 +6,7 @@ from datetime import datetime
 import pyjson5 as json
 from contextlib import contextmanager
 from typing import List, Dict, Any
-from .base import DatabaseInterface
+from .base import DatabaseInterface, _framework_version
 from ..TestResult import TestResult
 from ..TestRun import TestRun
 from ..TestResultFactory import TestResultFactory
@@ -16,9 +16,9 @@ class SQLiteDatabase(DatabaseInterface):
     """SQLite database implementation."""
 
     RUNS_TABLE = "runs"
-    RUNS_COLS_DEF = "run_id integer primary key autoincrement, tester text, tester_ver text, dut text, dut_desc text, dut_product_id text, dut_image text, program text, program_desc text, start_date text, end_date text, result text, log text, attachment blob, program_modified integer, program_attr text, operator text, serial_number text, config_hash text, station_config_hash text, station_id text, hostname text, framework_version text, python_version text, os text, metadata text, abort_reason text, aborted_by text, lock_status text, lock_details text, run_kind text, calibrations text, software text, reference text"
-    RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by, lock_status, lock_details, run_kind, calibrations, software, reference"
-    RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number, station_id, abort_reason, aborted_by, lock_status, run_kind"
+    RUNS_COLS_DEF = "run_id integer primary key autoincrement, tester text, tester_ver text, dut text, dut_desc text, dut_product_id text, dut_image text, program text, program_desc text, start_date text, end_date text, result text, log text, attachment blob, program_modified integer, program_attr text, operator text, serial_number text, config_hash text, station_config_hash text, station_id text, hostname text, framework_version text, python_version text, os text, metadata text, abort_reason text, aborted_by text, lock_status text, lock_details text, run_kind text, calibrations text, software text, reference text, run_uuid text, started_at text, ended_at text"
+    RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by, lock_status, lock_details, run_kind, calibrations, software, reference, run_uuid, started_at, ended_at"
+    RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number, station_id, abort_reason, aborted_by, lock_status, run_kind, run_uuid, started_at, ended_at"
     RESULT_TABLE = "results"
     RESULT_COLS_DEF = "result_id integer primary key autoincrement, run_id integer, date text, suite text, name text, tolerance text, value text, unit text, result text, comment text, infoonly integer, skip integer, attr text, result_type text, role text"
     RESULT_COLS = "run_id, date, suite, name, tolerance, value, unit, result, comment, infoonly, skip, attr, result_type, role"
@@ -175,7 +175,42 @@ class SQLiteDatabase(DatabaseInterface):
                 cursor.execute(f"ALTER TABLE {self.RESULT_TABLE} ADD COLUMN role text DEFAULT 'testcase'")
                 print("Added role column to existing database")
 
+            for name, table, cols in self.INDEXES:
+                cursor.execute(f"PRAGMA table_info({table})")
+                have = {c[1] for c in cursor.fetchall()}
+                if all(c.strip() in have for c in cols.split(',')):
+                    cursor.execute(f'CREATE INDEX IF NOT EXISTS {name} ON {table}({cols})')
+
+            cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.SCHEMA_VERSION_TABLE}('
+                           'id integer primary key check (id = 1), version integer not null, '
+                           'framework_version text, updated_at text)')
+            cursor.execute(f'SELECT version FROM {self.SCHEMA_VERSION_TABLE} WHERE id = 1')
+            row = cursor.fetchone()
+            new_version = self._schema_version_to_store(row[0] if row else None)
+            if new_version is not None:
+                cursor.execute(
+                    f'INSERT INTO {self.SCHEMA_VERSION_TABLE}(id, version, framework_version, updated_at) '
+                    'VALUES (1, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET version = excluded.version, '
+                    'framework_version = excluded.framework_version, updated_at = excluded.updated_at',
+                    (new_version, _framework_version(), datetime.now().astimezone().isoformat(timespec='seconds')))
+
             con.commit()
+
+    def _read_schema_version(self) -> int | None:
+        with self._connect() as con:
+            try:
+                row = con.execute(f'SELECT version FROM {self.SCHEMA_VERSION_TABLE} WHERE id = 1').fetchone()
+            except sqlite3.OperationalError:
+                return None
+        return int(row[0]) if row else None
+
+    def find_run_by_uuid(self, run_uuid: str) -> int | None:
+        if not run_uuid:
+            return None
+        with self._connect() as con:
+            row = con.execute(f'SELECT run_id FROM {self.RUNS_TABLE} WHERE run_uuid = ? LIMIT 1',
+                              (run_uuid,)).fetchone()
+        return int(row[0]) if row else None
 
     def create_run(self, run: TestRun) -> int:
         """Create a new test run and return the run ID."""

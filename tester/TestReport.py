@@ -8,7 +8,7 @@ from .TestRun import TestRun
 from .TestProgram import run_kind_label
 from .pdf_images import PdfLogo
 import pathlib
-from datetime import timedelta
+from datetime import datetime, timedelta
 import tempfile
 import base64
 from html import escape as html_escape
@@ -485,6 +485,8 @@ class TestReport:
         config_hash = getattr(self.run, "config_hash", "") or "-"
         station_hash = getattr(self.run, "station_config_hash", "") or "-"
         started = self.run.start_date.strftime("%H:%M:%S  %d/%m/%Y") if self.run.start_date else "-"
+        if self.run.start_date and self._utc_offset_label():
+            started += f"  ({self._utc_offset_label()})"
         dut_image_path = self.run.dut_image if os.path.isfile(self.run.dut_image) else self.DUT_IMAGE_PATH
         dut_image = self._pdf_image(dut_image_path, max_width=36 * mm, max_height=28 * mm)
         dut_rows = [
@@ -1598,6 +1600,19 @@ class TestReport:
             + '</div>'
         )
 
+    def _utc_offset_label(self) -> str:
+        """'UTC+02:00' from the run's recorded start time; '' for runs recorded without one."""
+        raw = getattr(self.run, 'started_at', '') or ''
+        try:
+            off = datetime.fromisoformat(raw).utcoffset() if raw else None
+        except ValueError:
+            return ''
+        if off is None:
+            return ''
+        mins = int(off.total_seconds() // 60)
+        sign = '+' if mins >= 0 else '-'
+        return f"UTC{sign}{abs(mins) // 60:02d}:{abs(mins) % 60:02d}"
+
     # ------------------------------------------------------- reference unit
 
     @staticmethod
@@ -2108,6 +2123,8 @@ html[data-theme="dark"] .company-logo{background:rgba(255,255,255,0.95);padding:
         dut_desc     = self.run.dut_desc
         dut_pid      = self.run.dut_product_id
         start_str    = self.run.start_date.strftime('%H:%M:%S  %d/%m/%Y')
+        if self._utc_offset_label():
+            start_str += f'  ({self._utc_offset_label()})'
         dur_str      = self._format_duration(self.run.start_date, self.run.end_date)
         operator_str = getattr(self.run, 'operator', '') or '—'
         lock_banner_html = self._generate_lock_banner_html()

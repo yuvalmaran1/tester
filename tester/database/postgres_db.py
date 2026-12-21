@@ -5,7 +5,7 @@ import psycopg2.pool
 import pyjson5 as json
 from urllib.parse import urlparse, parse_qs
 from typing import List, Dict, Any, Optional
-from .base import DatabaseInterface
+from .base import DatabaseInterface, _framework_version
 from ..TestResult import TestResult
 from ..TestRun import TestRun
 
@@ -14,9 +14,9 @@ class PostgreSQLDatabase(DatabaseInterface):
     """PostgreSQL database implementation with connection pooling."""
 
     RUNS_TABLE = "runs"
-    RUNS_COLS_DEF = "run_id SERIAL PRIMARY KEY, tester TEXT, tester_ver TEXT, dut TEXT, dut_desc TEXT, dut_product_id TEXT, dut_image TEXT, program TEXT, program_desc TEXT, start_date TEXT, end_date TEXT, result TEXT, log TEXT, attachment BYTEA, program_modified BOOLEAN, program_attr TEXT, operator TEXT, serial_number TEXT, config_hash TEXT, station_config_hash TEXT, station_id TEXT, hostname TEXT, framework_version TEXT, python_version TEXT, os TEXT, metadata TEXT, abort_reason TEXT, aborted_by TEXT, lock_status TEXT, lock_details TEXT, run_kind TEXT, calibrations TEXT, software TEXT, reference TEXT"
-    RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by, lock_status, lock_details, run_kind, calibrations, software, reference"
-    RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number, station_id, abort_reason, aborted_by, lock_status, run_kind"
+    RUNS_COLS_DEF = "run_id SERIAL PRIMARY KEY, tester TEXT, tester_ver TEXT, dut TEXT, dut_desc TEXT, dut_product_id TEXT, dut_image TEXT, program TEXT, program_desc TEXT, start_date TEXT, end_date TEXT, result TEXT, log TEXT, attachment BYTEA, program_modified BOOLEAN, program_attr TEXT, operator TEXT, serial_number TEXT, config_hash TEXT, station_config_hash TEXT, station_id TEXT, hostname TEXT, framework_version TEXT, python_version TEXT, os TEXT, metadata TEXT, abort_reason TEXT, aborted_by TEXT, lock_status TEXT, lock_details TEXT, run_kind TEXT, calibrations TEXT, software TEXT, reference TEXT, run_uuid TEXT, started_at TEXT, ended_at TEXT"
+    RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by, lock_status, lock_details, run_kind, calibrations, software, reference, run_uuid, started_at, ended_at"
+    RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number, station_id, abort_reason, aborted_by, lock_status, run_kind, run_uuid, started_at, ended_at"
     RESULT_TABLE = "results"
     RESULT_COLS_DEF = "result_id SERIAL PRIMARY KEY, run_id INTEGER, date TEXT, suite TEXT, name TEXT, tolerance TEXT, value TEXT, unit TEXT, result TEXT, comment TEXT, infoonly INTEGER, skip INTEGER, attr TEXT, result_type TEXT, role TEXT"
     RESULT_COLS = "run_id, date, suite, name, tolerance, value, unit, result, comment, infoonly, skip, attr, result_type, role"
@@ -148,7 +148,51 @@ class PostgreSQLDatabase(DatabaseInterface):
                         cursor.execute(f'ALTER TABLE {self.RUNS_TABLE} ADD COLUMN {col} TEXT')
                         print(f"Added {col} column to existing PostgreSQL database")
 
+                for name, table, cols in self.INDEXES:
+                    if all(col_exists(table, c.strip()) for c in cols.split(',')):
+                        cursor.execute(f'CREATE INDEX IF NOT EXISTS {name} ON {table}({cols})')
+
+                cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.SCHEMA_VERSION_TABLE}('
+                               'id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL, '
+                               'framework_version TEXT, updated_at TEXT)')
+                cursor.execute(f'SELECT version FROM {self.SCHEMA_VERSION_TABLE} WHERE id = 1')
+                row = cursor.fetchone()
+                new_version = self._schema_version_to_store(row[0] if row else None)
+                if new_version is not None:
+                    # GREATEST: two stations upgrading at once never lower each other's version
+                    cursor.execute(
+                        f'INSERT INTO {self.SCHEMA_VERSION_TABLE}(id, version, framework_version, updated_at) '
+                        'VALUES (1, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET '
+                        f'version = GREATEST({self.SCHEMA_VERSION_TABLE}.version, EXCLUDED.version), '
+                        'framework_version = EXCLUDED.framework_version, updated_at = EXCLUDED.updated_at',
+                        (new_version, _framework_version(), datetime.now().astimezone().isoformat(timespec='seconds')))
+
                 conn.commit()
+        finally:
+            self._return_connection(conn)
+
+    def _read_schema_version(self) -> int | None:
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute("SELECT to_regclass(%s)", (self.SCHEMA_VERSION_TABLE,))
+                if cursor.fetchone()[0] is None:
+                    return None
+                cursor.execute(f'SELECT version FROM {self.SCHEMA_VERSION_TABLE} WHERE id = 1')
+                row = cursor.fetchone()
+                return int(row[0]) if row else None
+        finally:
+            self._return_connection(conn)
+
+    def find_run_by_uuid(self, run_uuid: str) -> int | None:
+        if not run_uuid:
+            return None
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(f'SELECT run_id FROM {self.RUNS_TABLE} WHERE run_uuid = %s LIMIT 1', (run_uuid,))
+                row = cursor.fetchone()
+                return int(row[0]) if row else None
         finally:
             self._return_connection(conn)
 

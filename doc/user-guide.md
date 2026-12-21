@@ -203,6 +203,8 @@ The SHA-256 of `station.json` is stored with every run (`runs.station_config_has
 
 Each run also records the **station ID**, the computer's **hostname**, the **framework**, **Python** and **OS** versions (shown in the report's *Test Station* section), any **run metadata** (see [Run Metadata](utilities.md#run-metadata)), and — when the run stopped early — the **stop reason** and the operator who pressed Stop.
 
+Every run also gets a **run UUID** (`runs.run_uuid`), the same in the local and upstream databases, and its start and end times with the station's UTC offset (`runs.started_at` / `runs.ended_at`, ISO 8601). Reports show the offset next to the start time, e.g. *15:04:05 21/12/2026 (UTC+02:00)*. See [Schema Reference](DATABASE_SETUP.md#schema-reference) for the database tables and the schema version.
+
 ---
 
 ## 4. Writing Test Cases

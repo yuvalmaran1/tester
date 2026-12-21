@@ -1,4 +1,5 @@
 import os
+import uuid
 import io
 import zipfile
 from .TestResult import TestResult
@@ -43,12 +44,24 @@ class TestRun:
         self.calibrations = {}        # {'items': [...], 'invalid': bool, 'override': {...}|None}
         self.software = {}            # release check at run start: state, version, release_hash, deviations
         self.reference = {}           # reference unit used by a verification run: serial_number, name, checks
+        self.run_uuid = ''            # globally unique id, set at start; stable across local and upstream DBs
+        self.started_at = ''          # start time, ISO 8601 with the station's UTC offset
+        self.ended_at = ''            # end time, ISO 8601 with the station's UTC offset
+
+    @staticmethod
+    def iso_local(dt: datetime) -> str:
+        """*dt* (naive local time) as ISO 8601 with the station's UTC offset at that moment."""
+        return dt.astimezone().isoformat(timespec='microseconds') if dt else ''
 
     def start(self):
         self.start_date = datetime.now(tz=None)
+        self.started_at = self.iso_local(self.start_date)
+        if not self.run_uuid:
+            self.run_uuid = str(uuid.uuid4())
 
     def end(self):
         self.end_date = datetime.now(tz=None)
+        self.ended_at = self.iso_local(self.end_date)
         self.evaluate()
 
     def append_result(self, result: TestResult):
@@ -142,5 +155,7 @@ class TestRun:
         run.calibrations = d.get('calibrations') or {}
         run.software = d.get('software') or {}
         run.reference = d.get('reference') or {}
+        for key in ('run_uuid', 'started_at', 'ended_at'):
+            setattr(run, key, d.get(key) or '')
 
         return run
