@@ -264,7 +264,7 @@ def test_override_requires_admin(make_tester):
 def test_rest_endpoints_and_run_refusal(tester):
     client = tester.interface.app.test_client()
     resp = client.post("/req/", json={"cmd": "run", "dut": "Board", "program": "Production", "attr": {}})
-    assert resp.status_code == 403 and b"Required calibration not valid" in resp.data
+    assert resp.status_code == 403 and b"Run blocked: " in resp.data
 
     _run(tester, "DMM Cal", serial="")
     data = json.loads(client.get("/api/calibrations").data)
@@ -336,7 +336,7 @@ def test_report_shows_calibration_state_and_invalid(tester):
     tester._calibration_override_handler({"reason": "QA waiver 17"})
     bad = tester.db.get_run(_run(tester, "Production", serial="SN-9").run_id)
     html = TestReport(bad, config=tester.config).generate()
-    assert "INVALID: run made with invalid calibration" in html and "QA waiver 17" in html
+    assert "INVALID: run started by override although not valid:" in html and "QA waiver 17" in html
     assert TestReport(bad, config=tester.config).generate_pdf().startswith(b"%PDF")
 
 

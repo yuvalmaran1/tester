@@ -1264,13 +1264,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
     # ── Station configuration lock & audit history ──────────────────────────
 
     def _current_station_manifest(self) -> dict:
-        env = self.environment_info()
-        return compute_manifest(
-            duts_file=self.config.duts_file,
-            station_file=self.config.station_config_file,
-            tester_version=self.version,
-            framework_version=env.get('framework_version', ''),
-        )
+        return compute_manifest(station_file=self.config.station_config_file)
 
     def _is_station_locked(self) -> bool:
         rec = self.db.get_station_lock(self.station_id)
@@ -1333,7 +1327,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
             manifest=manifest,
         )
         m_hash = manifest_hash(manifest)[:16]
-        summary = f"Station locked (manifest {m_hash})" + (f" — {note}" if note else "")
+        summary = f"Station settings locked (station.json {m_hash})" + (f" — {note}" if note else "")
+        sw = getattr(self, 'software_status', None) or {}
         self.db.append_config_history(
             station_id=self.station_id,
             operator=user,
@@ -1342,9 +1337,9 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
             details={
                 'note': note,
                 'manifest_hash': m_hash,
-                'tester_version': manifest.get('tester_version', ''),
-                'framework_version': manifest.get('framework_version', ''),
-                'file_count': len(manifest.get('files') or {}),
+                'software_state': sw.get('state', ''),
+                'software_release': sw.get('version', ''),
+                'release_hash': sw.get('release_hash', ''),
             },
         )
         self.logger.info(f"Station '{self.station_id}' locked by '{user}' (manifest {m_hash})")

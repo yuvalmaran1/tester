@@ -17,6 +17,7 @@ Usage::
 See ``doc/installer.md`` for the ``installer.json`` reference.
 """
 import fnmatch
+import importlib.metadata
 import json as std_json
 import os
 import platform
@@ -35,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import templates
 from ..manual import MANUAL_FILE, ManualConfig, build_manual
+from ..SoftwareIntegrity import write_manifest
 
 PYTHON_EMBED_URL = "https://www.python.org/ftp/python/{v}/python-{v}-embed-amd64.zip"
 DEFAULT_EXCLUDE = [
@@ -318,6 +320,18 @@ def resolve_icon(cfg: InstallerConfig, project: Path, stage: Path) -> Optional[P
     return DEFAULT_ICON if DEFAULT_ICON.is_file() else None
 
 
+def write_release_manifest(app_dir: Path, site_packages: Path, cfg: "InstallerConfig", version: str) -> dict:
+    """Hash the staged tester files and the bundled framework into ``release-manifest.json``
+    (see :mod:`tester.SoftwareIntegrity`). Must run after every app file is staged."""
+    fw_dir = site_packages / "tester"
+    if not fw_dir.is_dir():
+        raise RuntimeError(f"the tester framework is not bundled ({fw_dir}); add it to requirements")
+    fw_version = next((d.version for d in importlib.metadata.distributions(path=[str(site_packages)])
+                       if (d.metadata.get("Name") or "").lower() == "tester"), "")
+    return write_manifest(app_dir, version=version, app_id=cfg.app_id, framework_version=fw_version,
+                          fw_dir=fw_dir)
+
+
 def build(config_path, output_dir="dist", version=None, cache_dir=None, python_zip=None,
           iscc=None, compile_installer=True) -> Path:
     """Build the installer. Returns the setup.exe path (or the staging folder when not compiling)."""
@@ -385,6 +399,9 @@ def build(config_path, output_dir="dist", version=None, cache_dir=None, python_z
         name=cfg.name, entry=Path(cfg.entry).as_posix(), app_id=cfg.app_id, port=str(cfg.port),
         host="0.0.0.0" if cfg.network == "lan" else "127.0.0.1"),
         encoding="utf-8")
+    release = write_release_manifest(files_dir / "app", site_packages, cfg, version)
+    _log(f"Release manifest: {len(release['app'])} app + {len(release['framework'])} framework files, "
+         f"release hash {release['release_hash']}")
 
     # 4. Byte-compile with the embedded interpreter, then start the bundled tester once
     embedded = python_dir / "python.exe"
@@ -402,6 +419,8 @@ def build(config_path, output_dir="dist", version=None, cache_dir=None, python_z
     if smoke.returncode != 0:
         raise RuntimeError(f"bundle smoke test failed: {report}\n{smoke.stderr[-3000:]}")
     _log(f"Smoke test passed: {report}")
+    if std_json.loads(report).get("software") != "verified":
+        raise RuntimeError(f"bundled tester does not match its release manifest: {report}")
     if data_dir.exists() and not std_json.loads(report).get("ready"):
         _log("warning: the bundled tester is not ready with the default data files")
     shutil.rmtree(smoke_data, ignore_errors=True)

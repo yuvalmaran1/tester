@@ -11,7 +11,8 @@ from __future__ import annotations
 import threading
 from datetime import datetime
 
-from . import Maintenance
+from . import Maintenance, SoftwareIntegrity
+from .paths import app_dir
 from .Calibration import (
     STATE_LABELS, CalibrationRequiredError, CalibrationResults, evaluate, parse_calibrations,
     required_calibrations,
@@ -60,6 +61,7 @@ class CalibrationMixin:
     def refresh_calibrations(self, emit: bool = True) -> dict:
         """Re-evaluate every declared calibration; record state changes in config_history."""
         self._station_faults = None     # re-read faults: they may have been written by another process
+        self.refresh_software()
         if not getattr(self, 'calibrations', None):
             self.calibration_status = {}
             return {}
@@ -116,6 +118,9 @@ class CalibrationMixin:
             return []
         dut_name = getattr(getattr(self, 'active_dut', None), 'name', '')
         blockers = []
+        software = self._software_blocker()
+        if software:
+            blockers.append(software)
         for cid in required_calibrations(program):
             defn = self.calibration_definition(cid)
             if defn is not None and defn.dut == dut_name and defn.program == program.name:
@@ -132,6 +137,7 @@ class CalibrationMixin:
     def _check_calibrations_for_run(self) -> None:
         """Called by run(); raises CalibrationRequiredError or consumes a pending override."""
         self._run_calibration_override = None
+        self.refresh_software()
         blockers = self._calibration_blockers()
         if not blockers:
             return
@@ -141,7 +147,7 @@ class CalibrationMixin:
             self._run_calibration_override = dict(ov, blockers=blockers)
             return
         reasons = '; '.join(b['reason'] for b in blockers)
-        raise CalibrationRequiredError(f"Required calibration not valid: {reasons}", blockers)
+        raise CalibrationRequiredError(f"Run blocked: {reasons}", blockers)
 
     def _record_run_calibrations(self, run) -> None:
         """Store the station's calibration state at run start in ``run.calibrations`` (DB + report).
@@ -233,6 +239,57 @@ class CalibrationMixin:
             self._calibration_results_cache[run_id] = cached
         return CalibrationResults(id=cal_id, run_id=run_id, passed_at=st.last_pass_at, state=st.state,
                                   results=cached)
+
+    # ── software integrity ───────────────────────────────────────────────────
+
+    def refresh_software(self) -> dict:
+        """Compare the installed software with its release manifest; log state changes."""
+        try:
+            status = SoftwareIntegrity.check(app_dir())
+        except Exception as exc:
+            self.logger.warning(f"Software integrity check failed: {exc}")
+            return getattr(self, 'software_status', None) or {}
+        prev = getattr(self, 'software_status', None)
+        self.software_status = status
+        key = (status['state'], status['release_hash'], tuple(status['deviations']))
+        if prev is None:
+            prev_key = self._last_logged_software_key()
+        else:
+            prev_key = (prev['state'], prev['release_hash'], tuple(prev['deviations']))
+        if status['state'] != SoftwareIntegrity.STATE_DEVELOPMENT and key != prev_key:
+            event = 'software_modified' if status['state'] == SoftwareIntegrity.STATE_MODIFIED else 'software_verified'
+            summary = (status['reason'] if status['state'] == SoftwareIntegrity.STATE_MODIFIED
+                       else f"Software verified: release {status['version']} ({status['release_hash']})")
+            (self.logger.error if event == 'software_modified' else self.logger.info)(summary)
+            try:
+                self.db.append_config_history(self.station_id, 'system', event, summary, {
+                    'state': status['state'], 'version': status['version'],
+                    'release_hash': status['release_hash'], 'deviations': status['deviations'],
+                    'changed_files': status['changed_files']})
+            except Exception as exc:
+                self.logger.warning(f"Could not record software state: {exc}")
+        return status
+
+    def _last_logged_software_key(self):
+        try:
+            ops = self.db.list_maintenance_operations(station_id=self.station_id, limit=100000)
+        except Exception:
+            return None
+        last = next((o for o in ops if o.get('event_type') in ('software_modified', 'software_verified')), None)
+        if last is None:
+            return None
+        d = last.get('details') or {}
+        return (d.get('state'), d.get('release_hash', ''), tuple(d.get('deviations') or []))
+
+    def software_snapshot(self) -> dict:
+        sw = getattr(self, 'software_status', None) or {}
+        return {k: sw.get(k) for k in ('state', 'state_label', 'version', 'release_hash', 'deviations', 'reason')}
+
+    def _software_blocker(self):
+        sw = getattr(self, 'software_status', None) or {}
+        if sw.get('state') != SoftwareIntegrity.STATE_MODIFIED:
+            return None
+        return {'id': 'software', 'name': 'Released software', 'state': 'modified', 'reason': sw.get('reason', '')}
 
     # ── faults (out of service) ──────────────────────────────────────────────
 
@@ -383,6 +440,7 @@ class CalibrationMixin:
             'entries': self.maintenance_log(**self._log_args(args)),
             'categories': self.maintenance_categories(),
             'faults': self.open_faults(),
+            'software': self.software_snapshot(),
             'types': [{'id': t, 'label': Maintenance.TYPE_LABELS[t]} for t in Maintenance.ENTRY_TYPES],
             'calibration': self.calibration_snapshot(),
         }, 200
@@ -434,6 +492,7 @@ class CalibrationMixin:
             'lock_status': lock_state.get('status', ''),
             'lock_details': lock_state,
             'open_faults': self.open_faults(),
+            'software': self.software_snapshot(),
         }
         pdf = Maintenance.render_pdf(
             entries=entries,

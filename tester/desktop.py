@@ -223,7 +223,11 @@ def describe(thread_alive: bool, thread_error, code, body):
     if code is None:
         return "Starting…", "info"
     if code == 200:
-        return ("Running a test…" if body.get("running") else "Ready"), "ok"
+        state = (body.get("software") or {}).get("state")
+        if state == "modified":
+            return "Software modified: not the released version - runs are blocked", "warn"
+        status = "Running a test…" if body.get("running") else "Ready"
+        return (f"{status} (development build)" if state == "development" else status), "ok"
     if code == 503:
         return f"Not ready: {body.get('error') or 'station setup required'}", "warn"
     return f"Unexpected response (HTTP {code})", "warn"
@@ -412,6 +416,7 @@ def smoke_test(entry: Path) -> int:
     result["ready"] = code == 200
     if body and code == 503:
         result["not_ready_reason"] = body.get("error")
+    result["software"] = ((body or {}).get("software") or {}).get("state")
     print(json.dumps(result), flush=True)
     return 0 if ok_index and code in (200, 503) else 1
 

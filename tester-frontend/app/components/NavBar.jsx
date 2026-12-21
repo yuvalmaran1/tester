@@ -191,6 +191,7 @@ export default function Sidebar() {
     const [setup, setSetup] = useState(null);
     const [systemInfo, setSystemInfo] = useState(null);
     const [stationLock, setStationLock] = useState(null);
+    const [software, setSoftware] = useState(null);
     const [infoOpen, setInfoOpen] = useState(false);
 
     useEffect(() => {
@@ -203,6 +204,7 @@ export default function Sidebar() {
             if ('manual_controls' in tester) setManualControls(Array.isArray(tester.manual_controls) ? tester.manual_controls : []);
             if ('system_info' in tester) setSystemInfo(tester.system_info || null);
             if ('station_lock' in tester) setStationLock(tester.station_lock || null);
+            if ('software' in tester) setSoftware(tester.software || null);
             if ('setup_required' in tester) {
                 setSetup(tester.setup_required ? {
                     reason: tester.setup_reason,
@@ -408,6 +410,10 @@ export default function Sidebar() {
                                         ['Software P/N', systemInfo.sw_part_number],
                                         ['Software Revision', systemInfo.sw_revision],
                                         ['Framework Version', systemInfo.framework_version],
+                                        ['Software Release', software?.state === 'development'
+                                            ? 'Development build (not a release)'
+                                            : software?.state ? `${software.version || '—'} (${software.state === 'modified' ? 'MODIFIED' : 'verified'})` : null],
+                                        ['Release Hash', software?.release_hash],
                                         ['Form Version', systemInfo.report_form_version],
                                         ['Python', systemInfo.python_version],
                                         ['OS', systemInfo.os],

@@ -4,6 +4,7 @@ import axios from 'axios';
 import * as React from 'react';
 import CalibrationStatusCards from '../components/CalibrationStatusCards';
 import FaultsPanel from '../components/FaultsPanel';
+import SoftwareStatus from '../components/SoftwareStatus';
 import StationLockPanel from '../components/StationLockPanel';
 import { useConnection } from '../contexts/ConnectionContext';
 import { socket } from '../socket';
@@ -27,6 +28,8 @@ const TYPE_COLOR = {
     station_locked: '#059669',
     station_unlocked: '#d97706',
     drift_detected: '#dc2626',
+    software_modified: '#dc2626',
+    software_verified: '#059669',
     station_config: '#4f46e5',
     dut_config: '#0284c7',
 };
@@ -69,6 +72,7 @@ export default function MaintenancePage() {
             if ('operator' in t) setCurrentOp(t.operator ?? null);
             if (t.calibration) setData((d) => (d ? { ...d, calibration: t.calibration } : d));
             if (Array.isArray(t.faults)) setData((d) => (d ? { ...d, faults: t.faults } : d));
+            if (t.software) setData((d) => (d ? { ...d, software: t.software } : d));
         };
         const onState = (s) => apply(s?.tester);
         socket.on('state', onState);
@@ -121,6 +125,8 @@ export default function MaintenancePage() {
                     <StationLockPanel showHistory={false} onChanged={load} />
                 </section>
             )}
+
+            {data && <SoftwareStatus software={data.software} />}
 
             {data && (
                 <FaultsPanel faults={data.faults || []} calibrations={data.calibration?.calibrations || []} onChanged={load} />
