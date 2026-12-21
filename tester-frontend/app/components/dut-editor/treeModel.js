@@ -12,6 +12,13 @@ export const DEFAULT_MAINTENANCE_CATEGORIES = [
     'Component service or replacement', 'Cable or adapter replacement', 'Software or configuration',
     'Calibration note', 'Downtime reason', 'Other',
 ];
+
+// Offered when duts.json turns the downtime question on (`downtime_reasons: []`).
+// Keep in sync with tester/StationHealth.py DEFAULT_DOWNTIME_REASONS.
+export const DEFAULT_DOWNTIME_REASONS = [
+    'Power loss', 'Instrument fault', 'Fixture or cable repair', 'Software or configuration change',
+    'Planned maintenance', 'Network or IT problem', 'No operator or no material', 'Other',
+];
 export const FILE_KEY = '_file';
 
 let counter = 0;
@@ -519,6 +526,19 @@ function validateCalibrations(model, err, warn) {
             });
         }
     }
+    const reasons = model.downtime_reasons;
+    if (reasons !== undefined) {
+        if (!Array.isArray(reasons)) err(CAL_KEY, 'Downtime reasons must be a list');
+        else {
+            const seen = new Set();
+            reasons.forEach((r) => {
+                const name = typeof r === 'string' ? r.trim() : '';
+                if (!name) err(CAL_KEY, 'Downtime reason without a name');
+                else if (seen.has(name.toLowerCase())) err(CAL_KEY, `Duplicate downtime reason '${name}'`);
+                seen.add(name.toLowerCase());
+            });
+        }
+    }
     const refUnits = model.reference_units || [];
     const seenUnits = new Set();
     refUnits.forEach((u, i) => {
@@ -584,7 +604,7 @@ function validateCalibrations(model, err, warn) {
 export function keyForPath(model, path) {
     let cur = model;
     let key = null;
-    if (['calibrations', 'maintenance_categories', 'reference_units'].includes((path || [])[0])) return CAL_KEY;
+    if (['calibrations', 'maintenance_categories', 'reference_units', 'downtime_reasons'].includes((path || [])[0])) return CAL_KEY;
     for (const seg of path || []) {
         if (seg === 'sn_generator') return key ? `${key}:sn` : null;
         cur = cur?.[seg];

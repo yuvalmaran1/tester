@@ -34,6 +34,7 @@ import LogModal from './components/LogModal';
 import TestDialog from './components/TestDialog';
 import CalibrationPanel from './components/CalibrationPanel';
 import FaultBanner from './components/FaultBanner';
+import DowntimePrompt from './components/DowntimePrompt';
 import RunKindBadge from './components/RunKindBadge';
 import TestResultRow from './components/TestResultRow';
 import { useConnection } from './contexts/ConnectionContext';
@@ -546,6 +547,7 @@ export default function Home() {
                         </div>
                     )}
 
+                    <DowntimePrompt prompt={_.get(tester, 'downtime_prompt', null)} />
                     <FaultBanner faults={faults} />
                     <CalibrationPanel calibration={calibration} isAdmin={userIsAdmin} running={running} />
 

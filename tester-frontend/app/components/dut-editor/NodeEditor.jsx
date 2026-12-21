@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { RUN_KINDS, RUN_KIND_LABELS } from '../../runKinds';
 import { Icon, typeMeta } from './icons';
 import {
-    DEFAULT_MAINTENANCE_CATEGORIES, FILE_KEY, ID, inheritedAttrs, renameSuite, resultType, suiteUsage, testModule,
+    DEFAULT_DOWNTIME_REASONS, DEFAULT_MAINTENANCE_CATEGORIES, FILE_KEY, ID, inheritedAttrs, renameSuite, resultType, suiteUsage, testModule,
 } from './treeModel';
 
 // ── field widgets ───────────────────────────────────────────────────────────
@@ -476,6 +476,7 @@ export function CalibrationsEditor({ model, issues, readOnly, onChange }) {
             )}
             <ReferenceUnits model={model} readOnly={readOnly} onChange={onChange} />
             <MaintenanceCategories model={model} readOnly={readOnly} onChange={onChange} />
+            <DowntimeReasons model={model} readOnly={readOnly} onChange={onChange} />
         </div>
     );
 }
@@ -568,13 +569,16 @@ function ReferenceUnits({ model, readOnly, onChange }) {
     );
 }
 
-/** Editor for the top-level `maintenance_categories` list (manual maintenance log entries). */
-function MaintenanceCategories({ model, readOnly, onChange }) {
+/**
+ * Editor for a top-level list of names in duts.json (`maintenance_categories`, `downtime_reasons`).
+ * `optIn`: without the key the feature is off (downtime reasons); otherwise the built-in defaults apply.
+ */
+function NameList({ model, readOnly, onChange, field, defaults, title, intro, noun, optIn }) {
     const [draft, setDraft] = useState('');
-    const custom = Array.isArray(model.maintenance_categories);
-    const cats = custom ? model.maintenance_categories : DEFAULT_MAINTENANCE_CATEGORIES;
+    const custom = Array.isArray(model[field]);
+    const items = custom ? model[field] : defaults;
     const set = (fn) => { if (!readOnly) onChange((m) => { fn(m); }); };
-    const edit = (fn) => set((m) => { fn(m.maintenance_categories); });
+    const edit = (fn) => set((m) => { fn(m[field]); });
     const addDraft = () => {
         const name = draft.trim();
         if (!name) return;
@@ -583,40 +587,42 @@ function MaintenanceCategories({ model, readOnly, onChange }) {
     };
     return (
         <div style={{ marginTop: '1.5rem' }}>
-            <Card title="Maintenance log categories" extra={custom ? `${cats.length} defined here` : 'built-in defaults'}>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 10 }}>
-                    Operators pick one when adding a manual entry to the maintenance log. Kept in duts.json so every station offers the same list.
-                </div>
+            <Card title={title} extra={custom ? `${items.length} defined here` : optIn ? 'off' : 'built-in defaults'}>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 10 }}>{intro}</div>
                 {!custom && (
                     <>
-                        <Note>Using the built-in categories: {cats.join(' · ')}</Note>
+                        {optIn
+                            ? <Note>Off: the station does not ask. Turn it on to use these {noun}s: {defaults.join(' · ')}</Note>
+                            : <Note>Using the built-in {noun}s: {items.join(' · ')}</Note>}
                         {!readOnly && (
-                            <button type="button" className="dte-tb dte-add" onClick={() => set((m) => { m.maintenance_categories = [...DEFAULT_MAINTENANCE_CATEGORIES]; })}>
-                                <Icon name="plus" size={14} /> Customize the list
+                            <button type="button" className="dte-tb dte-add" onClick={() => set((m) => { m[field] = [...defaults]; })}>
+                                <Icon name="plus" size={14} /> {optIn ? 'Turn on' : 'Customize the list'}
                             </button>
                         )}
                     </>
                 )}
                 {custom && (
                     <>
-                        {cats.map((c, i) => (
+                        {items.map((c, i) => (
                             <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
                                 <div style={{ flex: 1 }}>
-                                    <TextInput value={c} label={`Category ${i + 1}`} onCommit={(v) => edit((arr) => { arr[i] = String(v ?? '').trim(); })} />
+                                    <TextInput value={c} label={`${noun[0].toUpperCase()}${noun.slice(1)} ${i + 1}`} onCommit={(v) => edit((arr) => { arr[i] = String(v ?? '').trim(); })} />
                                 </div>
                                 {!readOnly && (
-                                    <button type="button" className="dte-link" style={{ color: '#ef4444' }} aria-label={`Remove category ${c}`}
+                                    <button type="button" className="dte-link" style={{ color: '#ef4444' }} aria-label={`Remove ${noun} ${c}`}
                                         onClick={() => edit((arr) => { arr.splice(i, 1); })}>Remove</button>
                                 )}
                             </div>
                         ))}
                         {!readOnly && (
                             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
-                                <input className="dte-input" style={{ flex: 1, minWidth: 180 }} value={draft} placeholder="New category"
-                                    aria-label="New maintenance category" onChange={(e) => setDraft(e.target.value)}
+                                <input className="dte-input" style={{ flex: 1, minWidth: 180 }} value={draft} placeholder={`New ${noun}`}
+                                    aria-label={`New ${noun}`} onChange={(e) => setDraft(e.target.value)}
                                     onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addDraft(); } }} />
-                                <button type="button" className="dte-tb dte-add" onClick={addDraft}><Icon name="plus" size={14} /> Add category</button>
-                                <button type="button" className="dte-link" onClick={() => set((m) => { delete m.maintenance_categories; })}>Use built-in defaults</button>
+                                <button type="button" className="dte-tb dte-add" onClick={addDraft}><Icon name="plus" size={14} /> Add {noun}</button>
+                                <button type="button" className="dte-link" onClick={() => set((m) => { delete m[field]; })}>
+                                    {optIn ? 'Turn off' : 'Use built-in defaults'}
+                                </button>
                             </div>
                         )}
                     </>
@@ -625,6 +631,16 @@ function MaintenanceCategories({ model, readOnly, onChange }) {
         </div>
     );
 }
+
+const MaintenanceCategories = (p) => (
+    <NameList {...p} field="maintenance_categories" defaults={DEFAULT_MAINTENANCE_CATEGORIES} title="Maintenance log categories"
+        noun="category" intro="Operators pick one when adding a manual entry to the maintenance log. Kept in duts.json so every station offers the same list." />
+);
+
+const DowntimeReasons = (p) => (
+    <NameList {...p} field="downtime_reasons" defaults={DEFAULT_DOWNTIME_REASONS} title="Downtime reasons" noun="reason" optIn
+        intro="When on, the station asks an operator why it was down after it did not shut down normally, or when it leaves setup mode. The answer goes to the maintenance log." />
+);
 
 function Header({ node, kindLabel, title, icon, onSelect }) {
     const m = typeMeta(icon);

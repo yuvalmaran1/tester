@@ -134,3 +134,10 @@ class CalibrationReaderTest(NumericTestCase):
     """Production test that reads the 'Gain' result of calibration 'dmm' through the API."""
     def _execute(self, config: TestConfig, assets, run_data: dict):
         return float(Calibrations().value('dmm', 'Gain'))
+
+
+class InstrumentFailTest(PassFailTestCase):
+    """Raises InstrumentError('dmm', 'read timeout'): ERROR, and counted as a DMM error."""
+    def _execute(self, config: TestConfig, assets, run_data: dict):
+        from tester.StationHealth import InstrumentError
+        raise InstrumentError("dmm", "read timeout")

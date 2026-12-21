@@ -41,6 +41,7 @@ from .DutConfig import (
 from .RunExecutor import RunExecutorMixin
 from .StateManager import StateManagerMixin
 from .CalibrationManager import CalibrationMixin
+from .StationHealth import HealthMixin, parse_downtime_reasons
 from .Calibration import CalibrationRequiredError, parse_calibrations
 from .ReferenceUnits import ReferenceUnitError, parse_reference_units
 from . import Maintenance
@@ -48,7 +49,7 @@ from .Operator import hash_password, verify_password
 from .manual import MANUAL_FILE
 from .paths import app_path
 
-class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
+class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin, ABC):
     __metaclass__ = ABCMeta
     DEFAULT_REPORT_PATH = './report.html'
     ADMIN_DEFAULT_SERIAL_NUMBER = '0000'
@@ -85,6 +86,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
         self._init_calibrations(duts_doc)
         self.reference_units = parse_reference_units(duts_doc)
         self._reference_unit = None
+        self._init_health(duts_doc)
         with open(config.duts_file, 'rb') as _f:
             self.config_hash = hashlib.sha256(_f.read()).hexdigest()
         self.duts_path = pathlib.Path(config.duts_file).parent.resolve()
@@ -183,6 +185,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
         self.interface.report_fault_handler = self._report_fault_handler
         self.interface.resolve_fault_handler = self._resolve_fault_handler
         self.interface.maintenance_report_handler = self._maintenance_report_handler
+        self.interface.get_health_handler = self._get_health_handler
+        self.interface.downtime_handler = self._downtime_handler
         self.upstream_sync = UpstreamSyncManager(self.db, self.station_config, self.station_id)
         if config.ui is True:
             self.upstream_sync.start_background()
@@ -403,6 +407,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
             new_calibrations = parse_calibrations(new_doc)
             new_categories = Maintenance.parse_maintenance_categories(new_doc)
             new_reference_units = parse_reference_units(new_doc)
+            new_downtime_reasons = parse_downtime_reasons(new_doc)
             if not new_duts:
                 raise ValueError("DUT configuration must contain at least one DUT")
             with open(self.config.duts_file, 'rb') as config_file:
@@ -417,6 +422,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
             self.calibrations = new_calibrations
             self._maintenance_categories = new_categories
             self.reference_units = new_reference_units
+            self.downtime_reasons = new_downtime_reasons
             self.refresh_calibrations(emit=False)
             self.config_hash = config_hash
             self.active_dut: Dut = None
@@ -704,6 +710,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
     SETUP_INIT_FAILED = 'init_failed'
 
     def _enter_setup(self, reason, error, errors=None, detail=None):
+        self._note_setup_entered()
+        self._setup_last_error = error
         self.setup_required = True
         self.setup_reason = reason
         self.setup_error = error
@@ -714,6 +722,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
             self.logger.error(f"  {e['field']}: {e['message']}")
 
     def _clear_setup(self):
+        if getattr(self, 'setup_required', False):
+            self._note_setup_cleared()
         self.setup_required = False
         self.setup_reason = None
         self.setup_error = None
@@ -1426,6 +1436,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
             self.db.backup_to(tmp_path)
             with open(tmp_path, 'rb') as f:
                 data = f.read()
+            self._record_backup(filename)
         except NotImplementedError as exc:
             resp = jsonify({'error': str(exc)})
             resp.status_code = 400
@@ -1447,6 +1458,24 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
             mimetype='application/octet-stream',
             headers={'Content-Disposition': f'attachment; filename="{filename}"'},
         )
+
+    def _get_health_handler(self) -> tuple[dict, int]:
+        if not self._is_admin():
+            return {'error': 'Admin access required'}, 403
+        return self.health_snapshot(), 200
+
+    def _downtime_handler(self, body: dict | None = None) -> tuple[dict, int]:
+        """Answer (``{reason, note}``) or dismiss (``{dismiss: true}``) the open downtime question."""
+        if not self._is_authenticated():
+            return {'error': 'Authentication required'}, 403
+        body = body or {}
+        try:
+            rec = self.answer_downtime(reason=str(body.get('reason') or ''), note=str(body.get('note') or ''),
+                                       dismiss=bool(body.get('dismiss')))
+        except ValueError as exc:
+            return {'error': str(exc)}, 400
+        self._update_tester()
+        return {'success': True, 'entry': rec}, 200
 
     _active_instance: 'Tester | None' = None
 
@@ -1471,6 +1500,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
                 self._close(self.assets)
         except Exception:
             pass
+        self._mark_clean_shutdown()
         os._exit(0)
 
     def _shutdown_app_handler(self, body: dict | None = None) -> tuple[dict, int]:

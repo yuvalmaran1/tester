@@ -37,6 +37,8 @@ class SQLiteDatabase(DatabaseInterface):
     )
     CALIBRATION_STATE_TABLE = "calibration_state"
     CALIBRATION_STATE_COLS_DEF = "station_id text not null, cal_id text not null, state text, last_pass_run_id integer, updated_at text, primary key (station_id, cal_id)"
+    HEALTH_TABLE = "health_daily"
+    HEALTH_COLS_DEF = "station_id text NOT NULL, day text NOT NULL, metric text NOT NULL, item text NOT NULL DEFAULT '', value real, updated_at text, PRIMARY KEY (station_id, day, metric, item)"
     SYNC_STATE_TABLE = "sync_state"
     SYNC_STATE_COLS_DEF = "entity_type text primary key, last_synced_id integer not null default 0, last_sync_at text, last_error text"
 
@@ -130,6 +132,7 @@ class SQLiteDatabase(DatabaseInterface):
             cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.MAINTENANCE_TABLE}({self.MAINTENANCE_COLS_DEF})')
             cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.SYNC_STATE_TABLE}({self.SYNC_STATE_COLS_DEF})')
             cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.CALIBRATION_STATE_TABLE}({self.CALIBRATION_STATE_COLS_DEF})')
+            cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.HEALTH_TABLE}({self.HEALTH_COLS_DEF})')
             cursor.execute(f'DROP TABLE IF EXISTS {self.CONFIG_HISTORY_TABLE}')
 
             cursor.execute(f"PRAGMA table_info({self.STATION_LOCKS_TABLE})")
@@ -203,6 +206,45 @@ class SQLiteDatabase(DatabaseInterface):
             except sqlite3.OperationalError:
                 return None
         return int(row[0]) if row else None
+
+    def health_add(self, station_id: str, day: str, metric: str, item: str, delta: float = 1) -> None:
+        """Add *delta* to a daily health counter."""
+        with self._connect() as con:
+            con.execute(
+                f'INSERT INTO {self.HEALTH_TABLE} (station_id, day, metric, item, value, updated_at) '
+                'VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(station_id, day, metric, item) DO UPDATE SET '
+                'value = value + excluded.value, updated_at = excluded.updated_at',
+                (station_id, day, metric, item or '', float(delta), datetime.now().isoformat(timespec='seconds')))
+            con.commit()
+
+    def health_set(self, station_id: str, day: str, metric: str, item: str, value: float) -> None:
+        """Set a daily health gauge (the latest sample of the day wins)."""
+        with self._connect() as con:
+            con.execute(
+                f'INSERT INTO {self.HEALTH_TABLE} (station_id, day, metric, item, value, updated_at) '
+                'VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(station_id, day, metric, item) DO UPDATE SET '
+                'value = excluded.value, updated_at = excluded.updated_at',
+                (station_id, day, metric, item or '', float(value), datetime.now().isoformat(timespec='seconds')))
+            con.commit()
+
+    def list_health_daily(self, station_id: str, since_day: str = '') -> list:
+        with self._connect() as con:
+            rows = con.execute(
+                f'SELECT day, metric, item, value, updated_at FROM {self.HEALTH_TABLE} '
+                'WHERE station_id = ? AND day >= ? ORDER BY day DESC, metric, item',
+                (station_id, since_day or '')).fetchall()
+        return [{'day': r[0], 'metric': r[1], 'item': r[2], 'value': r[3], 'updated_at': r[4]} for r in rows]
+
+    def database_size_bytes(self) -> int | None:
+        if not self.db_file or self.db_file == ':memory:':
+            return None
+        total = 0
+        for suffix in ('', '-wal', '-shm'):
+            try:
+                total += os.path.getsize(self.db_file + suffix)
+            except OSError:
+                pass
+        return total or None
 
     def find_run_by_uuid(self, run_uuid: str) -> int | None:
         if not run_uuid:

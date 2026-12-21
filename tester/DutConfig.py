@@ -17,6 +17,7 @@ from .TestProgram import RUN_KINDS
 from .Calibration import CalibrationDef
 from .Maintenance import parse_maintenance_categories
 from .ReferenceUnits import ReferenceUnit
+from .StationHealth import parse_downtime_reasons
 
 # Marks a suite that is stored in its own file (a ``{"path": ...}`` entry in duts.json)
 FILE_KEY = '_file'
@@ -255,6 +256,10 @@ def validate_dut_config(data) -> list:
         return [{'path': [], 'message': 'The configuration must contain at least one DUT'}]
     cal_ids = _check_calibrations(data, errors)
     _check_reference_units(data, errors)
+    try:
+        parse_downtime_reasons(data)
+    except ValueError as e:
+        errors.append({'path': ['downtime_reasons'], 'message': str(e)})
     try:
         parse_maintenance_categories(data)
     except ValueError as e:

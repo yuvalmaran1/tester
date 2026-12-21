@@ -168,7 +168,7 @@ Both backends create the same tables on start-up and add missing columns and ind
 
 ### Schema version
 
-The `schema_version` table holds a single row (`id = 1`): `version` (integer), `framework_version` and `updated_at`. The framework's version is `DatabaseInterface.SCHEMA_VERSION` (currently **1**); `db.schema_status()` returns `{"database", "framework", "state"}` where `state` is `current`, `older`, `newer` or `unknown`.
+The `schema_version` table holds a single row (`id = 1`): `version` (integer), `framework_version` and `updated_at`. The framework's version is `DatabaseInterface.SCHEMA_VERSION` (currently **2**); `db.schema_status()` returns `{"database", "framework", "state"}` where `state` is `current`, `older`, `newer` or `unknown`.
 
 - A new database is created at the framework's version; an older one is migrated and raised to it.
 - A database written by a **newer** framework is never lowered or migrated back: a station with an older framework keeps working with the columns it knows, logs a warning and reports `state: newer`. Update that station.
@@ -178,6 +178,7 @@ The `schema_version` table holds a single row (`id = 1`): `version` (integer), `
 | Version | Change |
 |---|---|
 | 1 | First versioned schema: adds `runs.run_uuid`, `runs.started_at`, `runs.ended_at`, `runs.reference`, the `schema_version` table and the indexes below. |
+| 2 | Adds the `health_daily` table (station health rollups). |
 
 ### Tables
 
@@ -187,9 +188,10 @@ The `schema_version` table holds a single row (`id = 1`): `version` (integer), `
 | `results` | `result_id` | `run_id`, `date`, `suite`, `name`, `tolerance` (JSON text), `value` (text; parse with `TestResultFactory`), `unit`, `result`, `comment`, `infoonly`, `skip`, `attr` (JSON), `result_type`, `role` (`testcase`, `setup`, `cleanup`) |
 | `operators` | `operator_id` | `username` (unique), `display_name`, `password_hash`, `role`, `active` |
 | `station_locks` | `station_id` | `locked`, `locked_by`, `locked_at`, `note`, `manifest` (JSON), `last_seen_manifest` (JSON) |
-| `maintenance_operations` | `id` | `timestamp`, `station_id`, `operator`, `event_type`, `category`, `summary`, `asset`, `result`, `run_id`, `corrects_id`, `details` (JSON). Audit history and the maintenance log (append-only). |
+| `maintenance_operations` | `id` | `timestamp`, `station_id`, `operator`, `event_type`, `category`, `summary`, `asset`, `result`, `run_id`, `corrects_id`, `details` (JSON). Audit history and the maintenance log (append-only); includes `downtime_reason` and `db_backup` events. |
 | `calibration_state` | `station_id`, `cal_id` | `state`, `last_pass_run_id`, `updated_at` |
 | `schema_version` | `id` (always 1) | `version`, `framework_version`, `updated_at` |
+| `health_daily` | `station_id`, `day`, `metric`, `item` | `value` (counter or latest gauge sample), `updated_at`. Metrics: `exceptions` (item: source), `instrument_errors` (item: instrument), `disk_free_bytes`, `db_size_bytes`. Not synced upstream. |
 | `sync_state` | `entity_type` | `last_synced_id`, `last_sync_at`, `last_error` (local SQLite only) |
 | `sync_ledger` | `source_station_id`, `entity_type`, `source_id` | `upstream_id`, `synced_at` (upstream PostgreSQL only) |
 

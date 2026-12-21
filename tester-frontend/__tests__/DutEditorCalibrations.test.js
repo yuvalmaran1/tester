@@ -80,3 +80,16 @@ test('reference unit errors: empty serial, unknown test, both or no allowed diff
     expect(m.filter((x) => x === "Reference unit 'G2', 'T': set one allowed difference")).toHaveLength(2);
     expect(issues.some((i) => i.sev === 'warning' && /has no verification program/.test(i.msg))).toBe(true);
 });
+
+test('downtime reasons: off by default, round trip, duplicates and empty names are errors', () => {
+    const c = config();
+    expect(msgs(fromConfig(c)).filter((m) => /owntime/.test(m))).toEqual([]);
+    c.downtime_reasons = ['Power loss', 'Other'];
+    expect(toConfig(fromConfig(c)).downtime_reasons).toEqual(['Power loss', 'Other']);
+    expect(msgs(fromConfig(c)).filter((m) => /owntime/.test(m))).toEqual([]);
+    c.downtime_reasons = ['Power loss', ' power loss', ''];
+    const m = msgs(fromConfig(c));
+    expect(m).toContain("CAL Duplicate downtime reason 'power loss'");
+    expect(m).toContain('CAL Downtime reason without a name');
+    expect(keyForPath(fromConfig(c), ['downtime_reasons'])).toBe(CAL_KEY);
+});

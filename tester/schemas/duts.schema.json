@@ -47,6 +47,12 @@
       "items": {"type": "string", "minLength": 1},
       "uniqueItems": true
     },
+    "downtime_reasons": {
+      "type": "array",
+      "description": "Reasons an operator picks when the station asks why it was down (after an unclean shutdown, or when it leaves setup mode). Without this key the station does not ask; an empty list uses the built-in reasons.",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true
+    },
     "reference_units": {
       "type": "array",
       "description": "Reference (golden) units: registered serial numbers with known values. A verification program run on one of them also compares each listed numeric result with its reference value; when a DUT has reference units, its verification programs only run on them.",

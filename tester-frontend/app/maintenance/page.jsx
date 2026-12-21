@@ -32,6 +32,8 @@ const TYPE_COLOR = {
     software_verified: '#059669',
     station_config: '#4f46e5',
     dut_config: '#0284c7',
+    db_backup: '#059669',
+    downtime: '#d97706',
 };
 const BAD = new Set(['FAIL', 'ERROR', 'expired', 'failed']);
 

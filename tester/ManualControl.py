@@ -451,6 +451,7 @@ class ManualControl:
                         "ok": True,
                     }
                 except Exception as exc:
+                    _count_instrument_error(self.id, exc)
                     results[name] = {
                         "value": None,
                         "unit": meta.unit,
@@ -502,6 +503,7 @@ class ManualControl:
                     "duration_ms": round((time.monotonic() - t0) * 1000, 1),
                 }
             except Exception as exc:
+                _count_instrument_error(self.id, exc)
                 return {
                     "success": False,
                     "error": str(exc),
@@ -525,6 +527,7 @@ class ManualControl:
                     "duration_ms": round((time.monotonic() - t0) * 1000, 1),
                 }
             except Exception as exc:
+                _count_instrument_error(self.id, exc)
                 return {
                     "success": False,
                     "command": command,
@@ -534,4 +537,14 @@ class ManualControl:
 
     def safe_state(self) -> None:
         """Optional hook to return the instrument to a safe state."""
+        pass
+
+
+def _count_instrument_error(control_id: str, exc: Exception) -> None:
+    """Count a failed manual-control operation as an instrument error (station health)."""
+    try:
+        from .StationHealth import InstrumentError, StationHealth
+        name = exc.instrument if isinstance(exc, InstrumentError) else control_id
+        StationHealth().instrument_error(name, f"{type(exc).__name__}: {exc}")
+    except Exception:
         pass

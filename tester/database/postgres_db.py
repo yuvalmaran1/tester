@@ -35,6 +35,8 @@ class PostgreSQLDatabase(DatabaseInterface):
     )
     CALIBRATION_STATE_TABLE = "calibration_state"
     CALIBRATION_STATE_COLS_DEF = "station_id TEXT NOT NULL, cal_id TEXT NOT NULL, state TEXT, last_pass_run_id INTEGER, updated_at TEXT, PRIMARY KEY (station_id, cal_id)"
+    HEALTH_TABLE = "health_daily"
+    HEALTH_COLS_DEF = "station_id TEXT NOT NULL, day TEXT NOT NULL, metric TEXT NOT NULL, item TEXT NOT NULL DEFAULT '', value DOUBLE PRECISION, updated_at TEXT, PRIMARY KEY (station_id, day, metric, item)"
 
     def __init__(self, config_string: str):
         """Initialize PostgreSQL database connection.
@@ -109,6 +111,7 @@ class PostgreSQLDatabase(DatabaseInterface):
                 cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.STATION_LOCKS_TABLE}({self.STATION_LOCKS_COLS_DEF})')
                 cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.MAINTENANCE_TABLE}({self.MAINTENANCE_COLS_DEF})')
                 cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.CALIBRATION_STATE_TABLE}({self.CALIBRATION_STATE_COLS_DEF})')
+                cursor.execute(f'CREATE TABLE IF NOT EXISTS {self.HEALTH_TABLE}({self.HEALTH_COLS_DEF})')
                 cursor.execute(f'DROP TABLE IF EXISTS {self.CONFIG_HISTORY_TABLE}')
 
                 def col_exists(table, col):
@@ -181,6 +184,52 @@ class PostgreSQLDatabase(DatabaseInterface):
                 cursor.execute(f'SELECT version FROM {self.SCHEMA_VERSION_TABLE} WHERE id = 1')
                 row = cursor.fetchone()
                 return int(row[0]) if row else None
+        finally:
+            self._return_connection(conn)
+
+    def _health_upsert(self, station_id, day, metric, item, value, add: bool) -> None:
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    f'INSERT INTO {self.HEALTH_TABLE} (station_id, day, metric, item, value, updated_at) '
+                    'VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (station_id, day, metric, item) DO UPDATE SET '
+                    + (f'value = {self.HEALTH_TABLE}.value + EXCLUDED.value' if add else 'value = EXCLUDED.value')
+                    + ', updated_at = EXCLUDED.updated_at',
+                    (station_id, day, metric, item or '', float(value), datetime.now().isoformat(timespec='seconds')))
+                conn.commit()
+        finally:
+            self._return_connection(conn)
+
+    def health_add(self, station_id: str, day: str, metric: str, item: str, delta: float = 1) -> None:
+        """Add *delta* to a daily health counter."""
+        self._health_upsert(station_id, day, metric, item, delta, add=True)
+
+    def health_set(self, station_id: str, day: str, metric: str, item: str, value: float) -> None:
+        """Set a daily health gauge (the latest sample of the day wins)."""
+        self._health_upsert(station_id, day, metric, item, value, add=False)
+
+    def list_health_daily(self, station_id: str, since_day: str = '') -> list:
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    f'SELECT day, metric, item, value, updated_at FROM {self.HEALTH_TABLE} '
+                    'WHERE station_id = %s AND day >= %s ORDER BY day DESC, metric, item',
+                    (station_id, since_day or ''))
+                rows = cursor.fetchall()
+        finally:
+            self._return_connection(conn)
+        return [{'day': r[0], 'metric': r[1], 'item': r[2], 'value': r[3], 'updated_at': r[4]} for r in rows]
+
+    def database_size_bytes(self) -> int | None:
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute('SELECT pg_database_size(current_database())')
+                return int(cursor.fetchone()[0])
+        except Exception:
+            return None
         finally:
             self._return_connection(conn)
 
