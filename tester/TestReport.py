@@ -1491,7 +1491,7 @@ class TestReport:
         if cal.get('invalid'):
             ov = cal.get('override') or {}
             names = ', '.join(b.get('name', b.get('id', '')) for b in ov.get('blockers', []))
-            return (f"INVALID: run made with invalid calibration ({names}). "
+            return (f"INVALID: run started by override although not valid: {names}. "
                     f"Override by {ov.get('by', '')}: {ov.get('reason', '')}")
         if cal.get('required'):
             return "All required calibrations were valid at run start"
@@ -1499,16 +1499,37 @@ class TestReport:
 
     def _qualification_rows(self) -> list:
         return self.qualification_rows(self._calibration_items(), getattr(self.run, 'lock_status', '') or '',
-                                       getattr(self.run, 'lock_details', None) or {})
+                                       getattr(self.run, 'lock_details', None) or {},
+                                       getattr(self.run, 'software', None) or {})
+
+    SOFTWARE_RESULTS = {
+        'verified': ('PASS', 'PASS'),
+        'modified': ('MODIFIED', 'FAIL'),
+        'development': ('DEV BUILD', 'ERROR'),
+    }
 
     @classmethod
-    def qualification_rows(cls, items, lock_status='', lock_details=None) -> list:
-        """Rows of the "Calibration and Self-test" table: each calibration, then the station lock.
+    def qualification_rows(cls, items, lock_status='', lock_details=None, software=None) -> list:
+        """Rows of the "Calibration and Self-test" table: the software release, each calibration,
+        then the station lock.
 
-        *items* are calibration status dicts (``CalibrationStatus.to_dict()``). Each row: item, detail,
-        kind, required, result, palette, run_id, date, operator, remaining.
+        *items* are calibration status dicts (``CalibrationStatus.to_dict()``); *software* is the
+        release check (``SoftwareIntegrity.check``). Each row: item, detail, kind, required,
+        result, palette, run_id, date, operator, remaining.
         """
         rows = []
+        sw = software or {}
+        if sw.get('state') in cls.SOFTWARE_RESULTS:
+            result, palette = cls.SOFTWARE_RESULTS[sw['state']]
+            detail = [f"release hash {sw['release_hash']}"] if sw.get('release_hash') else []
+            if sw['state'] == 'development':
+                detail.append('not a released installation')
+            detail += list(sw.get('deviations') or [])[:5]
+            rows.append({
+                'item': f"Software release {sw.get('version') or ''}".strip(), 'detail': ' · '.join(detail),
+                'kind': 'Release', 'required': '-', 'result': result, 'palette': palette,
+                'run_id': None, 'date': '', 'operator': '', 'remaining': '-',
+            })
         for it in items:
             state = it.get('state', '')
             result, palette = cls.CAL_RESULTS.get(state, (str(state).upper() or 'UNKNOWN', 'UNKNOWN'))

@@ -373,7 +373,7 @@ export default function Home() {
                                 {(snMissing || calBlocked || outOfService) && (
                                     <div className="absolute bottom-full right-0 mb-1.5 px-2 py-1 rounded text-xs whitespace-nowrap pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity"
                                         style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--fail)', border: '1px solid rgba(239,68,68,0.3)' }}>
-                                        {outOfService ? 'Station out of service (open fault)' : snMissing ? 'Serial number required' : 'Required calibration not valid'}
+                                        {outOfService ? 'Station out of service (open fault)' : snMissing ? 'Serial number required' : 'Run blocked (see below)'}
                                     </div>
                                 )}
                             </div>

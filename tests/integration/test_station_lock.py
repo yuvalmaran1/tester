@@ -68,31 +68,31 @@ def test_station_lock_lifecycle_drift_deduplication_and_reports(make_tester, tmp
     locked_pdf = " ".join(p.get_text() for p in pymupdf.open(stream=locked_report.generate_pdf(), filetype="pdf"))
     assert "Station lock" in locked_pdf and "STATION SEAL VERIFIED" not in locked_pdf
 
-    # Simulate external tampering of a Python file under the app directory
+    # Changing application code is NOT a lock deviation: the software is checked against its
+    # release (tester.SoftwareIntegrity), which a station lock cannot re-seal
     app_dir = pathlib.Path(tester.config.duts_file).resolve().parent
-    tampered_file = app_dir / "tampered_driver.py"
-    tampered_file.write_text("# modified locally\n", encoding="utf-8")
+    (app_dir / "tampered_driver.py").write_text("# modified locally\n", encoding="utf-8")
+    assert client.get("/api/station/lock").get_json()["status"] == "locked"
 
-    # Repeated evaluations detect drift and record EXACTLY ONE drift_detected history entry
+    # Changing station.json outside the UI drifts the lock; repeated evaluations record ONE drift entry
+    station_file = pathlib.Path(tester.config.station_config_file)
+    station_file.write_text(station_file.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     resp1 = client.get("/api/station/lock")
     resp2 = client.get("/api/station/lock")
     assert resp1.get_json()["status"] == "drifted"
-    assert any("tampered_driver.py" in d for d in resp1.get_json()["deviations"])
-    assert "tampered_driver.py" in resp1.get_json()["changed_files"]["added"]
+    assert resp1.get_json()["deviations"] == ["station.json modified"]
     assert resp2.get_json()["status"] == "drifted"
 
     hist = client.get("/api/station/history").get_json()["entries"]
     drift_entries = [e for e in hist if e["event_type"] == "drift_detected"]
     assert len(drift_entries) == 1
-    assert "tampered_driver.py" in drift_entries[0]["details"]["changed_files"]["added"]
+    assert drift_entries[0]["details"]["changed_configs"] == ["station.json"]
 
-    # A second distinct change logs a second drift_detected entry with the newly changed file
-    tampered_file.write_text("# modified a second time\n", encoding="utf-8")
+    # A second distinct change logs a second drift_detected entry
+    station_file.write_text(station_file.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     client.get("/api/station/lock")
     hist2 = client.get("/api/station/history").get_json()["entries"]
-    drift_entries2 = [e for e in hist2 if e["event_type"] == "drift_detected"]
-    assert len(drift_entries2) == 2
-    assert "tampered_driver.py" in drift_entries2[0]["details"]["changed_files"]["modified"]
+    assert len([e for e in hist2 if e["event_type"] == "drift_detected"]) == 2
 
     # Run while drifted -> allowed, stamped CONFIGURATION DEVIATION in HTML and PDF reports
     tester.serial_number = "SN-DRIFTED"
@@ -103,7 +103,7 @@ def test_station_lock_lifecycle_drift_deduplication_and_reports(make_tester, tmp
     drift_report = TestReport(drifted_run)
     drift_html = drift_report._generate_html_string(None)
     assert "CONFIGURATION DEVIATION — DO NOT ACCEPT DUT" in drift_html
-    assert "tampered_driver.py" in drift_html
+    assert "station.json modified" in drift_html
     drift_pdf = pymupdf.open(stream=drift_report.generate_pdf(), filetype="pdf")
     drift_pdf_text = " ".join(page.get_text() for page in drift_pdf)
     assert "CONFIGURATION DEVIATION" in drift_pdf_text

@@ -41,6 +41,8 @@ STATION_EVENTS = {
     'locked': 'station_locked',
     'unlocked': 'station_unlocked',
     'drift_detected': 'drift_detected',
+    'software_modified': 'software_modified',
+    'software_verified': 'software_verified',
     'station_config_updated': 'station_config',
     'dut_config_updated': 'dut_config',
 }
@@ -55,6 +57,8 @@ ENTRY_TYPES = (
     'station_locked',
     'station_unlocked',
     'drift_detected',
+    'software_modified',
+    'software_verified',
     'station_config',
     'dut_config',
 )
@@ -69,6 +73,8 @@ TYPE_LABELS = {
     'station_locked': 'Station locked',
     'station_unlocked': 'Station unlocked',
     'drift_detected': 'Drift detected',
+    'software_modified': 'Software modified',
+    'software_verified': 'Software verified',
     'station_config': 'Station config',
     'dut_config': 'DUT config',
 }
@@ -210,7 +216,7 @@ def build_log(db, station_id: str, start: str = '', end: str = '', types=None, c
                 'id': f"station-{h['id']}", 'time': t, 'type': typ, 'type_label': TYPE_LABELS[typ],
                 'category': 'Station', 'title': h.get('summary', ''), 'text': h.get('summary', ''),
                 'operator': h.get('operator') or '', 'run_id': None,
-                'result': 'failed' if typ == 'drift_detected' else '', 'asset': '',
+                'result': 'failed' if typ in ('drift_detected', 'software_modified') else '', 'asset': '',
                 'changed_files': file_tags,
             })
 
@@ -528,7 +534,7 @@ def render_pdf(*, entries: list[dict], calibrations: list[dict], station: dict, 
     cal_valid = sum(1 for c in calibrations if c.get('state') in ('ok', 'due_soon'))
     run_cnt = sum(1 for e in entries if e.get('type') == 'maintenance_run')
     manual_cnt = sum(1 for e in entries if e.get('type') == 'manual')
-    station_cnt = sum(1 for e in entries if e.get('type') in ('station_locked', 'station_unlocked', 'drift_detected', 'station_config', 'dut_config'))
+    station_cnt = sum(1 for e in entries if e.get('type') in ('station_locked', 'station_unlocked', 'drift_detected', 'software_modified', 'software_verified', 'station_config', 'dut_config'))
     lock_label = {'locked': 'LOCKED', 'unlocked': 'UNLOCKED', 'drifted': 'DRIFTED'}.get(lock_status, 'N/A')
     lock_color = {'locked': '#059669', 'unlocked': '#d97706', 'drifted': '#dc2626'}.get(lock_status, '#64748b')
     stat_items = [
@@ -610,7 +616,7 @@ def render_pdf(*, entries: list[dict], calibrations: list[dict], station: dict, 
 
     # Calibration & Self-test table (same as the run report; the station lock is its last row)
     story.append(TestReport.pdf_qualification_panel(
-        TestReport.qualification_rows(calibrations, lock_status, lock_details),
+        TestReport.qualification_rows(calibrations, lock_status, lock_details, station.get('software')),
         P, label_style, heading_style, body, content_width, show_required=False,
         status='' if calibrations else TestReport.NO_CALIBRATION_REQUIRED,
     ))
@@ -631,6 +637,8 @@ def render_pdf(*, entries: list[dict], calibrations: list[dict], station: dict, 
             'station_locked': ('#059669', '#ecfdf5'),
             'station_unlocked': ('#d97706', '#fffbeb'),
             'drift_detected': ('#dc2626', '#fef2f2'),
+            'software_modified': ('#dc2626', '#fef2f2'),
+            'software_verified': ('#059669', '#ecfdf5'),
             'station_config': ('#4f46e5', '#eef2ff'),
             'dut_config': ('#0284c7', '#f0f9ff'),
         }
@@ -650,7 +658,7 @@ def render_pdf(*, entries: list[dict], calibrations: list[dict], station: dict, 
                 P(text, compact_val),
                 e.get('operator', '') or '-',
             ])
-            if e.get('result') in ('FAIL', 'ERROR', 'expired', 'failed') or e.get('type') == 'drift_detected':
+            if e.get('result') in ('FAIL', 'ERROR', 'expired', 'failed') or e.get('type') in ('drift_detected', 'software_modified'):
                 log_hl[i] = '#fef2f2'
         story.append(styled_table(
             ['Time', 'Type', 'Category / Item', 'Details', 'Operator'],

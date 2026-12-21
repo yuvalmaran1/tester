@@ -12,10 +12,10 @@ class DatabaseInterface(ABC):
     # Existing databases are migrated by adding any that are missing.
     RUN_TRACE_COLS = ('station_id', 'hostname', 'framework_version', 'python_version', 'os',
                       'metadata', 'abort_reason', 'aborted_by', 'lock_status', 'lock_details',
-                      'run_kind', 'calibrations')
+                      'run_kind', 'calibrations', 'software')
     # Subset that can change while the run executes; rewritten by update_run_end().
     RUN_END_TRACE_COLS = ('metadata', 'abort_reason', 'aborted_by', 'calibrations')
-    RUN_JSON_COLS = ('metadata', 'lock_details', 'calibrations')
+    RUN_JSON_COLS = ('metadata', 'lock_details', 'calibrations', 'software')
 
     @staticmethod
     def _run_trace_values(run: TestRun, cols=RUN_TRACE_COLS) -> tuple:

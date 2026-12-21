@@ -456,7 +456,7 @@ When a required calibration has expired, failed, or never passed on this station
 
 Calibrations and self-tests can also be edited in the DUT Editor under **Calibrations & self-tests**, above the tree; each program, suite and test case picks what it needs under **Requires**.
 
-A run started through an override is recorded as made with an invalid calibration and can never pass: if all its tests pass, its result is **INVALID**. Every run report has a **Calibration and Self-test** table with one row per calibration and one for the station lock. When the tester declares no calibrations, or the program needs none, the section says **No Calibration Required** (the maintenance report says the same when none are declared). Calibration rows show the result at run start (PASS, EXPIRED, FAIL or NOT DONE), the run that last passed it (linked) with its date and operator, and the days or runs that were left. The station lock row shows who locked the station and when, with the manifest hash and note; it has no run or time left. Unlocked or drifted stations still get a warning banner at the top of the report.
+A run started through an override is recorded as made with an invalid calibration and can never pass: if all its tests pass, its result is **INVALID**. Every run report has a **Calibration and Self-test** table with a row for the software release, one row per calibration and one for the station lock. When the tester declares no calibrations, or the program needs none, the section says **No Calibration Required** (the maintenance report says the same when none are declared). Calibration rows show the result at run start (PASS, EXPIRED, FAIL or NOT DONE), the run that last passed it (linked) with its date and operator, and the days or runs that were left. The station lock row shows who locked the station and when, with the manifest hash and note; it has no run or time left. Unlocked or drifted stations still get a warning banner at the top of the report.
 
 The **Maintenance** page shows each calibration and self-test with its remaining days and runs, and the station's maintenance log: calibration, self-test and verification runs, calibration state changes and overrides, and manual entries. Operators add manual entries (component service or replacement, cleaning, instrument swap and so on) with a category, optional asset serial and free text; entries cannot be edited, so a correction is a new entry. The categories are set in `duts.json` (top-level `maintenance_categories`, editable in the DUT Editor under **Calibrations & self-tests**) so every station of the tester offers the same list; without it the built-in defaults are used. **View report (PDF)** prints the status and the log for the selected period; its calibration table matches the run report's, with the operator of each last passing run and the station lock as the last row.
 
@@ -478,6 +478,18 @@ state = Calibrations().status('dmm').state               # ok, due_soon, expired
 ```
 
 `example_tester/` has a working setup: a daily self-test and an admin-only PSU calibration on a "Test Station" pseudo-DUT, a golden-unit verification, `requires` at program, suite and test-case level, and `VoltageRailTest` (`example_tester/tests/power_tests.py`) correcting its reading with the calibration's results.
+
+### Software release check and station lock
+
+Two separate controls keep results trustworthy:
+
+- **Software release check** (`tester/SoftwareIntegrity.py`). The installer build writes `release-manifest.json` into the application folder: the SHA-256 of every application file (`duts.json`, test modules, assets, dialogs, the manual) and of the bundled `tester` framework, plus the release version, combined into a 16-character **release hash**. The tester compares the installed files with it at startup, every minute and before each run:
+  - *verified* - the installation is exactly the release;
+  - *modified* - files were changed, added or removed (byte-code caches are ignored). Runs are refused (REST `403`); an administrator may override one run, which is then **INVALID**. The change is logged (*Software modified*, with the files) and logged again as *Software verified* once the release is reinstalled;
+  - *development* - no manifest (running from source); runs are allowed and reports say *DEV BUILD*.
+
+  Locking the station cannot clear *modified*: the reference is fixed when the release is built. Every report shows the release and its hash, so stations running the same release show the same hash. The manifest is not signed, so compare release hashes across stations (or in the upstream database) to detect a tampered manifest. Because `duts.json` is part of the release, saving it with the DUT Editor on an installed station makes the station *modified*; ship configuration changes as a new release.
+- **Station lock** (`tester/StationLock.py`). An administrator locks the station's own settings (`station.json`) once they are qualified (Maintenance page). Changing them afterwards shows the station as *drifted*; unlock, change and lock again to qualify new settings. The lock does not cover the software. Locks created by earlier versions, which also stored software hashes, are evaluated on `station.json` only.
 
 ### Retry on failure
 

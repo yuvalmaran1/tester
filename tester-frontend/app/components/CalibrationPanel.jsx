@@ -55,7 +55,7 @@ export default function CalibrationPanel({ calibration, isAdmin, running }) {
                     <div className="flex items-start justify-between gap-3 flex-wrap">
                         <div style={{ minWidth: 0 }}>
                             <div className="font-semibold" style={{ color: override ? TONE.warn.color : TONE.block.color }}>
-                                {override ? 'Calibration override granted for the next run' : 'Run blocked: required calibration not valid'}
+                                {override ? 'Override granted for the next run' : 'Run blocked'}
                             </div>
                             <ul className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
                                 {blocking.map((b) => <li key={b.id}>• {b.reason}</li>)}
@@ -89,11 +89,11 @@ export default function CalibrationPanel({ calibration, isAdmin, running }) {
                 </a>
             )}
             <Dialog open={open} onClose={() => setOpen(false)} maxWidth="xs" fullWidth>
-                <DialogTitle sx={{ fontSize: '1rem', fontWeight: 600 }}>Override calibration for one run</DialogTitle>
+                <DialogTitle sx={{ fontSize: '1rem', fontWeight: 600 }}>Override for one run</DialogTitle>
                 <DialogContent>
                     <p className="text-sm mb-2" style={{ color: 'var(--text-secondary)' }}>
-                        The next run of this program starts despite the invalid calibration. Your name and reason are
-                        recorded in the audit history and in the run report.
+                        The next run of this program starts despite the problems listed. It is marked INVALID and can never
+                        pass. Your name and reason are recorded in the audit history and in the run report.
                     </p>
                     <textarea
                         id="calibration-override-reason"

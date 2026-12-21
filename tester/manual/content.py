@@ -56,7 +56,7 @@ Some tests ask for an action (for example connecting a cable or entering a value
 The **Run** button is disabled, and a message above the results table says why, when:
 
 - **Serial number required** - enter the unit serial number.
-- **Run blocked: required calibration not valid** - a calibration or self-test the program needs has expired, failed, or has not been done on this station. Run the calibration or self-test program it names (see *Calibration, self-tests and station maintenance*), or ask an administrator.
+- **Run blocked** - a calibration or self-test the program needs has expired, failed, or has not been done on this station; run the calibration or self-test program it names (see *Calibration, self-tests and station maintenance*), or ask an administrator. It is also blocked when the installed software has been modified (it is not the released version): call your administrator.
 - **Station out of service** - a fault has been reported on the station (for example a faulty instrument). No tests can run until the fault is resolved on the **Maintenance** page.
 
 ## Results
@@ -101,7 +101,7 @@ The **Maintenance** page in the side bar shows:
 - **Faults** - open faults, and the form to report a new one (see below).
 - **Calibration and self-test** - one card per calibration and self-test with its state, last pass, expiry and runs left.
 - **Add a maintenance entry** - record work done on the station: pick a category, describe what was done, and optionally enter the serial of the instrument or fixture. Entries are recorded with your name and the time and cannot be changed; to correct one, add a new entry.
-- **Maintenance log** - everything that happened on the station, newest first: calibration, self-test and verification runs, calibration state changes, administrator overrides, faults, manual entries, and station lock events. Filter it by type, category and date.
+- **Maintenance log** - everything that happened on the station, newest first: calibration, self-test and verification runs, calibration state changes, administrator overrides, faults, manual entries, station lock events, and software checks. Filter it by type, category and date.
 
 **View report (PDF)** prints the station status and the log for the selected period.
 
@@ -132,6 +132,7 @@ PDF reports use a portrait A4 layout with all summary, DUT, program, and station
 
 Every report has a **Calibration and Self-test** table showing the state of the station when the run started:
 
+- A **Software release** row: the released version and its release hash (PASS when the installation was unchanged, MODIFIED when it was not, DEV BUILD when not installed from a release).
 - One row per calibration and self-test, with its result (PASS, EXPIRED, FAIL or NOT DONE), whether this program required it, the run that last passed it with its date and operator, and the days or runs that were left.
 - A **Station lock** row showing who locked the station and when.
 - When the tester has no calibrations, or the program needs none, the section says **No Calibration Required**.
@@ -165,7 +166,17 @@ The **Station Settings** page in the side bar shows the settings of this station
 
 ## Station lock
 
-At the top of the **Maintenance** page an administrator can lock (seal) the station after its configuration has been verified, with an optional qualification note. Locking records the active files, versions and configuration hashes. While locked, station settings and DUT edits are blocked. Every report lists the lock in its *Calibration and Self-test* table; if files or settings change after locking, the station is shown as drifted and reports carry a warning that their results must not be used to accept units. Unlock, change, and lock again to qualify a new configuration. Lock, unlock and drift events appear in the maintenance log.
+At the top of the **Maintenance** page an administrator can lock (seal) this station's settings once they have been verified, with an optional qualification note. While locked, station settings and DUT edits are blocked. Every report lists the lock in its *Calibration and Self-test* table; if the settings change after locking, the station is shown as drifted and reports carry a warning that their results must not be used to accept units. Unlock, change, and lock again to qualify new settings. Lock, unlock and drift events appear in the maintenance log.
+
+The lock covers only the station settings. The tester software itself - the tests, their limits and the framework - is checked against the released version (see *Software release* below), and locking cannot approve a changed installation.
+
+## Software release
+
+The tester checks that the installed software is exactly the version that was released and installed. The **Maintenance** page shows the result:
+
+- **Software release ... verified** - the installation is unchanged. Its *release hash* is printed on every report; all stations running the same release show the same hash.
+- **Software modified** - files of the installation were changed. Runs are blocked and the changed files are listed. Reinstall the released version; an administrator can override one run, which is then **INVALID**.
+- **Development build** - the tester is not running from an installation (engineering use only).
 
 ## Calibration override
 
@@ -189,7 +200,7 @@ Administrators also see a **DUT Editor** entry in the side bar. It shows the pro
 
 **Calibrations & self-tests**, above the tree, lists the station calibrations, self-tests and verifications: the program that performs each, and how many days and/or production runs a pass stays valid (with an optional *due soon* warning). Programs, suites and test cases choose what they need under **Requires**. The same section holds the **Maintenance log categories** offered when adding a maintenance entry; they are part of the tester configuration, so every station offers the same list.
 
-> The DUT configuration is part of the tester software and is replaced when the tester is upgraded. Use the editor to try changes; have permanent changes included in the next tester release.
+> The DUT configuration is part of the tester software. Saving it with the editor on an installed station shows the software as *modified* and blocks runs, and an upgrade replaces it. Use the editor on an engineering station; ship changes as a new tester release.
 """
 
 TROUBLESHOOTING = """\
@@ -201,7 +212,8 @@ TROUBLESHOOTING = """\
 | The window shows *Stopped* | Note the message, press **Open data folder** and send the file in the *logs* folder to your administrator. Then start the tester again. |
 | *Tester initialization failed* | Check the instruments and cables, press **Retry initialization**. An administrator should check the station settings. |
 | A test always shows ERROR | Open the run log on the Dashboard for the reason, and check the instrument used by the test. |
-| *Run blocked: required calibration not valid* | Run the calibration or self-test named in the message (Dashboard, or the *Calibration and self-test* cards on the Maintenance page). If it is restricted to administrators, call one. |
+| *Run blocked* naming a calibration | Run the calibration or self-test named in the message (Dashboard, or the *Calibration and self-test* cards on the Maintenance page). If it is restricted to administrators, call one. |
+| *Run blocked: Installed software differs from release* | Files of the installation were changed. Reinstall the released version of the tester (the station data is kept). |
 | *Station out of service* | An open fault blocks the station. See it under **Faults** on the Maintenance page; once the instrument is repaired, resolve the fault and repeat any calibration it names. |
 | A calibration shows *Failed* although it passed recently | A fault linked to it is open, or was resolved after its last pass - run it again. |
 | Forgotten password | An administrator can set a new password in the Admin Panel. |

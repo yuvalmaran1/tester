@@ -104,6 +104,10 @@ The manual contains:
 5. **Station settings**, generated from the `StationConfig` model: title, description, default and allowed values of every setting (secrets are not shown).
 6. Administration (operators, station settings, station lock, calibration override, manual controls, clearing the database, DUT editor) and troubleshooting chapters, including the data folder location.
 
+## Release manifest
+
+Every build writes `release-manifest.json` into the installed application folder with the SHA-256 of each application file and of the bundled `tester` framework, and a **release hash** that identifies the release. The build fails if the framework is not bundled or if the staged tester does not verify against its own manifest (smoke test). On a station, any change to an installed file shows the software as *modified* and blocks runs until the release is reinstalled; see [Software release check and station lock](user-guide.md#software-release-check-and-station-lock). The release hash is printed by the build and shown on every report.
+
 Write chapters in this markdown subset: `#`/`##`/`###` headings (each `#` starts a new page), paragraphs, `-` and `1.` lists, `**bold**`, `*italic*`, `` `code` ``, `> note` paragraphs, `|` tables and `![caption](image.png)` images (paths relative to the chapter file; PNG, JPG or SVG). Give `StationConfig` fields a `title` and `description` (`pydantic.Field`) so the settings table is readable.
 
 Build only the manual — for example to review it — with:

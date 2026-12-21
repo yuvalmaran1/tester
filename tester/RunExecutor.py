@@ -366,6 +366,8 @@ class RunExecutorMixin:
             'manifest_hash': lock_state.get('manifest_hash', ''),
         }
         self.metadata.set_run(self.test_run)
+        sw = self.software_snapshot()
+        self.test_run.software = {k: sw.get(k) for k in ('state', 'version', 'release_hash', 'deviations')}
         self._record_run_calibrations(self.test_run)
         cfg = getattr(self, 'config', None)
         st_cfg = getattr(self, 'station_config', None)

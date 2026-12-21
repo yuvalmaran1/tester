@@ -76,8 +76,9 @@ export default function StationLockPanel({ showHistory = true, onChanged = null 
                 {showHistory ? 'Station Lock & Audit History' : 'Station Lock'}
             </div>
             <div style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', marginBottom: '1rem' }}>
-                Locking seals <code>duts.json</code>, <code>station.json</code>, application code, assets, and versions.
-                Any deviation after locking is highlighted across the UI and stamped on every report.
+                Locking seals this station&apos;s settings (<code>station.json</code>) once they are qualified; any later
+                change is highlighted across the UI and stamped on every report. The software itself (tests,
+                <code>duts.json</code>, framework) is checked against its release, which locking cannot change.
             </div>
 
             <div style={{

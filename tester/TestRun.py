@@ -41,6 +41,7 @@ class TestRun:
         self.lock_status = ''         # 'locked' | 'unlocked' | 'drifted' ('' for legacy runs)
         self.lock_details = {}        # locked_by, locked_at, note, deviations
         self.calibrations = {}        # {'items': [...], 'invalid': bool, 'override': {...}|None}
+        self.software = {}            # release check at run start: state, version, release_hash, deviations
 
     def start(self):
         self.start_date = datetime.now(tz=None)
@@ -138,5 +139,6 @@ class TestRun:
         run.metadata = d.get('metadata') or {}
         run.lock_details = d.get('lock_details') or {}
         run.calibrations = d.get('calibrations') or {}
+        run.software = d.get('software') or {}
 
         return run
