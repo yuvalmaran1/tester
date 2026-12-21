@@ -65,6 +65,7 @@ def test_lan_network_adds_firewall_rule_and_local_only_removes_it(tmp_path):
     (True, None, 200, {"running": True}, ("Running a test…", "ok")),
     (True, None, 200, {"software": {"state": "modified"}},
      ("Software modified: not the released version - runs are blocked", "warn")),
+    (True, None, 200, {"software": {"state": "development"}}, ("Ready (development build)", "ok")),
     (True, None, 503, {"error": "Tester initialization failed: X"}, ("Not ready: Tester initialization failed: X", "warn")),
     (False, "OSError: port in use", None, None, ("Stopped: OSError: port in use", "error")),
 ])

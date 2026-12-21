@@ -223,9 +223,11 @@ def describe(thread_alive: bool, thread_error, code, body):
     if code is None:
         return "Starting…", "info"
     if code == 200:
-        if (body.get("software") or {}).get("state") == "modified":
+        state = (body.get("software") or {}).get("state")
+        if state == "modified":
             return "Software modified: not the released version - runs are blocked", "warn"
-        return ("Running a test…" if body.get("running") else "Ready"), "ok"
+        status = "Running a test…" if body.get("running") else "Ready"
+        return (f"{status} (development build)" if state == "development" else status), "ok"
     if code == 503:
         return f"Not ready: {body.get('error') or 'station setup required'}", "warn"
     return f"Unexpected response (HTTP {code})", "warn"
