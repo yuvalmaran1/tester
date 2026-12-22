@@ -53,6 +53,18 @@ During the run the results table groups tests under collapsible suite headers, s
 
 Some tests ask for an action (for example connecting a cable or entering a value). A dialog appears in the browser - follow the instructions and press the requested button. The test waits until you answer.
 
+## Warning banners
+
+A banner at the top of every page warns when results from this station must not be used to accept units:
+
+| Banner | Meaning |
+|---|---|
+| **SOFTWARE MODIFIED - NOT THE RELEASED VERSION** (red) | Files of the installation were changed. Runs are blocked; call your administrator. |
+| **CONFIGURATION DEVIATION - DO NOT ACCEPT DUT** (red) | The station settings changed after the station was locked. |
+| **STATION UNLOCKED - NOT FOR DUT ACCEPTANCE** (amber) | The station settings have not been locked (qualified). |
+| **DEMO MODE - SIMULATED HARDWARE - NOT FOR DUT ACCEPTANCE** (red) | The tester runs without real instruments. |
+| **DEVELOPMENT BUILD - NOT A RELEASED INSTALLATION** (amber, thin) | The tester is not running from a released installation (engineering use only). |
+
 ## When Run is not available
 
 The **Run** button is disabled, and a message above the results table says why, when:
@@ -74,7 +86,7 @@ The **Run** button is disabled, and a message above the results table says why, 
 | INFOONLY | The value is recorded for information only and does not affect the result. |
 | ABORTED | The run was stopped. |
 
-The run passes only if no test failed, had an error, or was aborted, and no tests were manually skipped by the operator. Some tests are retried automatically after a failure; the comment then says on which attempt the test passed. When a run stops early, the reason is recorded (stopped by the operator, a test that stops the run on failure, or an error).
+The run passes only if no test failed, had an error, or was aborted, and no tests were manually skipped by the operator. Some tests are retried automatically after a failure; the comment then says on which attempt the test passed. When a run stops early, the reason is recorded (stopped by the operator, a test that stops the run on failure, or an error). A run that was cut off because the tester stopped (power loss or crash) is recorded as ABORTED with the reason *Interrupted* when the tester starts again; the results stored up to that point are kept.
 """
 
 MAINTENANCE = """\
@@ -105,7 +117,7 @@ The **Maintenance** page in the side bar shows:
 - **Faults** - open faults, and the form to report a new one (see below).
 - **Calibration and self-test** - one card per calibration and self-test with its state, last pass, expiry and runs left.
 - **Add a maintenance entry** - record work done on the station: pick a category, describe what was done, and optionally enter the serial of the instrument or fixture. Entries are recorded with your name and the time and cannot be changed; to correct one, add a new entry.
-- **Maintenance log** - everything that happened on the station, newest first: calibration, self-test and verification runs, calibration state changes, administrator overrides, faults, manual entries, station lock events, and software checks. Filter it by type, category and date.
+- **Maintenance log** - everything that happened on the station, newest first: calibration, self-test and verification runs, calibration state changes, administrator overrides, faults, manual entries, station lock events, software checks, downtime reasons and database backups. Filter it by type, category and date.
 
 **View report (PDF)** prints the station status and the log for the selected period.
 

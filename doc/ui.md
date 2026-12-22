@@ -42,11 +42,16 @@ When `require_login=True` (the default), a login dialog is shown on every page u
 
 ## Admin panel (`/admin`)
 
-Visible to operators with the `admin` role via the **Admin Panel** link in the sidebar. Admins can add, edit, deactivate and delete operators and reset passwords.
+Visible to operators with the `admin` role via the **Admin Panel** link in the sidebar:
 
-### Station settings
+- **Operators** — add, edit, deactivate and delete operators and reset passwords.
+- **Station Health** — disk space, database size and last backup, exceptions and instrument communication errors for the last 7 days, with warnings (see [Station health and downtime reasons](user-guide.md#station-health-and-downtime-reasons)).
+- **Upstream sync** — status of the PostgreSQL upstream sync, **Sync now**, initialize the upstream database, and **Download backup** of the local SQLite database (see [Database Setup](DATABASE_SETUP.md)).
+- **Danger Zone** — **Clear Database** (below).
 
-A form for this station's `station.json`, generated from the tester's `StationConfig` model. **Save and apply** validates the values, backs up the previous file, writes the new one and re-initializes the hardware. See [Station Configuration](user-guide.md#3-station-configuration).
+### Station settings (`/station-settings`)
+
+The **Station Settings** sidebar entry (admins) opens a form for this station's `station.json`, generated from the tester's `StationConfig` model. **Save and apply** validates the values, backs up the previous file, writes the new one and re-initializes the hardware. Settings cannot be changed while a run is in progress or while the station is locked. See [Station Configuration](user-guide.md#3-station-configuration).
 
 ### Not-ready overlay (setup / initialization failed)
 
@@ -59,7 +64,7 @@ Admins additionally get the station settings form in the overlay; other operator
 
 ### Clear database
 
-The **Danger Zone** section at the bottom of the admin panel has a **Clear Database** button. It permanently deletes all test runs and their results (including report and traceability data); operator accounts are kept. A warning dialog requires typing `DELETE` before the action is enabled. The backend also rejects the request unless it comes from a logged-in admin, includes the `DELETE` confirmation, and no run is in progress. The action is written to the log with the admin's username.
+The **Danger Zone** section at the bottom of the admin panel has a **Clear Database** button. It permanently deletes all test runs and their results (including report and traceability data); operator accounts and the maintenance log are kept. Calibrations and self-tests are valid only from their last passing run, so they all become *Never done*. Run ids are never reused. A warning dialog requires typing `DELETE` before the action is enabled. The backend also rejects the request unless it comes from a logged-in admin, includes the `DELETE` confirmation, and no run is in progress. The action is written to the log with the admin's username.
 
 ---
 
@@ -70,10 +75,13 @@ An admin-only page (a **DUT Editor** entry appears in the sidebar for admins) fo
 - **Left — tree.** DUT → setup/cleanup, the **Test Suites** library (suite → setup, test cases, cleanup) and **Programs** (program → SN generator, suite references). Icons show the item type; test cases are iconed by their result type (Numeric, String, Bool, Pass/Fail, Numeric 2D). Badges mark `abortonfailure` (STOP), `infoonly` (INFO), `skip` (SKIP), retries (↻n), repetitions (×n), attribute overrides, admin-only programs and suites stored in their own file (FILE). An amber dot marks unsaved changes, a red/amber `!` validation errors/warnings. The filter box searches names, classes and modules.
 - **Top bar.** **Add ▾** (context-aware: test case / setup / cleanup in a suite, suite reference / SN generator in a program, suite / program / DUT), Duplicate, Delete, Move up/down, Undo/Redo, Expand/Collapse all. The same actions are on the right-click menu. Shortcuts: Ctrl+Z / Ctrl+Y, Ctrl+D, Del, Alt+↑/↓, arrow keys to navigate and expand/collapse.
 - **Drag & drop.** Drag test cases to reorder them or move them to another suite; drag suites, programs, suite references and DUTs to reorder them. Dropping a **library suite onto a program** adds a reference to it (the suite stays in the library). Hold **Ctrl** to copy instead of move. Invalid targets are highlighted red.
-- **Right — editor.** A form for the selected item. Test case classes are picked from the classes the backend discovers; the class's result type selects the limits editor (min/max with a range preview, expected string/bool, per-point 2D limits or raw JSON for custom result types). Attribute tables show inherited attributes in italics. Renaming a suite updates every program reference to it. Every item has a **Notes** field, saved as `"_comment"`.
+- **Right — editor.** A form for the selected item. Test case classes are picked from the classes the backend discovers; the class's result type selects the limits editor (min/max with a range preview, expected string/bool, per-point 2D limits or raw JSON for custom result types). Numeric and 2D test cases have **Decimals** fields (display precision; suites have defaults). Programs, suites and test cases pick the calibrations they need under **Requires**. Attribute tables show inherited attributes in italics. Renaming a suite updates every program reference to it. Every item has a **Notes** field, saved as `"_comment"`.
+- **Calibrations & self-tests** (above the tree). The station calibrations, self-tests and verifications (performing program, validity in days/runs, due-soon lead), reference units, the maintenance log categories and the downtime reasons — the top-level sections of `duts.json`. See [Calibrations, self-tests and verifications](user-guide.md#calibrations-self-tests-and-verifications).
 - **Saving.** Edits are a draft until **Save & Apply**. Errors (unknown class, duplicate names, missing suite, min > max, …) block saving; the status bar counts errors/warnings and clicking it jumps to them. The backend re-validates by importing every class and building every program, keeps a timestamped backup of `duts.json` (and of any suite file), writes the new file(s), reloads the DUTs and logs the change. The new config hash applies to following runs. **Import…/Export** load or download a `duts.json` into/from the draft.
 
 The editor is read-only while a run is in progress, and when the tester builds its DUTs in code (`populate_duts()` overridden). Saving is refused if `duts.json` was changed on disk after the editor loaded it. Saving writes plain JSON: `//` comments of a JSON5 file are not kept (the dialog warns about this and the original stays in the backup) — use the Notes fields instead.
+
+`duts.json` is part of the released software: saving it on an installed station shows the software as *modified* and blocks runs (see [Software release check and station lock](user-guide.md#software-release-check-and-station-lock)). Use the editor on an engineering station and ship changes as a new release.
 
 ---
 
@@ -114,6 +122,12 @@ At the top of the page:
 
 **Program Attributes panel** (collapsible) — If the selected program defines an `attr_schema`, its form is expanded automatically. The operator can collapse it or change attribute values (e.g. firmware version, test mode flags) before pressing Run. Changes take effect on the next run. The panel is read-only while a run is in progress.
 
+**Fault banner** — Open faults (see [Maintenance](#maintenance-maintenance)): a red *Station out of service* banner for a whole-station fault (Run is disabled), or an amber one for a fault that blocks only tests requiring a calibration.
+
+**Calibration panel** — The state of every calibration and self-test (days / runs left, *due soon*, which ones the selected program needs; click it to open the Maintenance page). When the run is blocked — a required calibration is not valid, or the installed software is modified — a *Run blocked* box lists the reasons and admins get **Override once…** (reason required; that run is INVALID). Run's tooltip says *Run blocked (see below)*.
+
+**Downtime question** — After an unclean shutdown or when the station leaves setup mode (if `downtime_reasons` is configured), the dashboard asks for the reason the station was down.
+
 ### Results table
 
 Below the control bar, a table shows one row per test case in the current program. Columns:
@@ -124,7 +138,7 @@ Below the control bar, a table shows one row per test case in the current progra
 | **Time** | Elapsed time from run start when the test completed. Blank until the test executes. |
 | **Suite** | The test suite this test belongs to. |
 | **Test Name** | The test case name. A pulsing dot marks the currently running test. |
-| **Min / Value / Max** | Tolerance bounds and measured value. For Numeric2d tests these show `-----` / `--See Plot--` / `-----`. |
+| **Min / Value / Max** | Tolerance bounds and measured value, with the test's `decimals` when configured. For Numeric2d tests these show `-----` / `--See Plot--` / `-----`. |
 | **Unit** | Engineering unit. |
 | **Result** | Colour-coded badge: PASS (green), FAIL (red), ERROR (amber), SKIPPED (grey), INFOONLY (blue), ABORTED (purple). |
 | **Comment** | Any comment set by the test case. |
@@ -149,22 +163,22 @@ If the browser loses connection to the backend, a full-screen overlay appears ("
 
 A historical view of all recorded test runs, sorted newest first.
 
-**Table columns:**
+**Table columns** (Device, Program, Kind, Serial Number, Operator, Station and Result have a filter in the header row):
 
 | Column | Description |
 |---|---|
-| — | Expand button — opens the full results table for that run inline (not currently implemented; expands are shown in reports). |
-| **ID** | Auto-incremented run ID from the database. |
+| **ID** | Run id from the database (never reused). |
 | **Device** | DUT name. |
 | **Program** | Program name. A "Modified" badge appears if the operator changed skip states before running. |
+| **Kind** | Production, calibration, self-test or verification. |
+| **Serial Number** | Unit serial number. |
+| **Operator** | Operator who started the run. |
+| **Station** | Station id. |
 | **Start Time** | Date and time the run started. |
 | **Duration** | Total run time (HH:MM:SS). |
-| **Result** | Colour-coded badge for the overall run outcome. |
+| **Result** | Colour-coded badge for the overall run outcome (also INCOMPLETE and INVALID); for a run stopped early, hover it to see why. |
 
-Each row provides report actions:
-- **View Report** — Opens the HTML report for that run in a new browser tab.
-- **Download HTML** — Downloads the interactive report as a self-contained file.
-- **Download PDF** — Downloads the printable PDF report.
+Click the run's ID, device or program to open its HTML report in a new tab; the icons download the HTML or PDF report.
 
 Click **Refresh** (top right) to reload the list.
 
@@ -233,3 +247,33 @@ Click a test for its histogram with the limits, its readings over time (click on
 **PDF report** and **HTML report** contain the current selection: yield, findings, all tests, and charts of the tests with findings (see [Reports](reports.md#test-analysis-report)). Opened from a test, they cover only that test. **Statistics (CSV)** has one row per test and **All results (CSV)** every single result with full precision, for Excel or other tools.
 
 Setup and cleanup steps are not included. With automatic retries only the last attempt is stored.
+
+
+---
+
+## Maintenance (`/maintenance`)
+
+Station status and the maintenance log; open to every logged-in operator.
+
+- **Station Lock** (admins) — lock the station's settings (`station.json`) once qualified, with an optional note, or unlock them; the same panel is at `/station-lock` with the full audit history. The lock seals only the settings (DUT edits are refused while locked too); the software is covered by the release check below.
+- **Software release** — *Software release 1.9.0 verified* with its release hash, *Software modified* (red, with the changed files; runs are blocked) or *Development build* (amber).
+- **Faults** — open faults with a **Resolve** field each, and the form to report a new one: faulty asset, what is wrong, what it blocks (the whole station, or only tests that require a chosen calibration) and optionally a calibration that must pass again after the repair. See [Faults](user-guide.md#calibrations-self-tests-and-verifications).
+- **Calibration and self-test** — one card per declared calibration, self-test and verification: state, last pass, expiry, runs left.
+- **Add a maintenance entry** — category (from `maintenance_categories` in `duts.json`), what was done, optional asset serial. Entries are append-only; a correction is a new entry.
+- **Maintenance log** — calibration, self-test and verification runs, calibration state changes and overrides, faults, manual entries, station lock / drift events, software checks, downtime reasons and database backups, newest first, filterable by type, category and date. **View report (PDF)** / **Download PDF** print the status and the log for the selected period.
+
+---
+
+## Page banners
+
+Shown at the top of every page:
+
+| Banner | When |
+|---|---|
+| **⚠ SOFTWARE MODIFIED — NOT THE RELEASED VERSION x.y.z** (red) | Installed files differ from the release manifest; runs are blocked. Links to the Maintenance page. |
+| **DEVELOPMENT BUILD — NOT A RELEASED INSTALLATION** (amber, one line) | Running from source (no release manifest). |
+| **⚠ DEMO MODE — SIMULATED HARDWARE — NOT FOR DUT ACCEPTANCE** (red) | Demo mode is enabled in Station Settings. |
+| **⚠ CONFIGURATION DEVIATION — DO NOT ACCEPT DUT** (red) | The station settings changed after the station was locked. |
+| **⚠ STATION UNLOCKED — NOT FOR DUT ACCEPTANCE** (amber) | The station settings are not locked. |
+
+The sidebar's **Tester and System Details** button shows the tester, station, software release and release hash, framework and Python versions, and configuration hashes.

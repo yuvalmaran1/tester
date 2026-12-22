@@ -30,6 +30,7 @@ class PowerSupplyControl(ManualControl):
     description = "Bench PSU controls"
     admin_only = True                  # default: True (restrict to admins)
     poll_interval_s = 1.5              # default auto-refresh interval (s)
+    auto_poll = True                   # default: False; start with Auto-refresh switched on
 
     def __init__(self, psu) -> None:
         super().__init__()
@@ -96,6 +97,8 @@ Whenever an admin saves **Station Settings** or retries initialization, the regi
 ### Instrument Display Panel & UI Hints
 
 - **7-segment instrument front panel (`ManualControl.display`)**: Set `display = {"type": "seven_segment", "brand": "...", "model": "...", "channels": [...], "indicators": [...], "embed_action": "..."}` on a `ManualControl` subclass to render a dark-bezel glowing 7-segment LED display with status LEDs and optional embedded setpoint + ON/OFF controls.
+  - `sync_fields: {"<action field>": "<reading>"}` keeps the embedded setpoint inputs in step with the instrument: each time readings refresh, the field takes the reading's value (for example `{"volts": "vset", "amps": "iset"}` from `VSET1?` / `ISET1?`), so a setpoint changed on the instrument's own front panel shows up in the UI. A field the user is currently editing is not overwritten.
+- **Auto-refresh**: the **Live Readings** Auto-refresh switch polls every `poll_interval_s` seconds. Set `auto_poll = True` (class attribute or constructor argument) to have it switched on when the page opens. A refresh is skipped while the previous one is still in flight, so slow instruments are never queried by overlapping requests.
 - **Action UI hints (`ui={...}`)**:
   - `mode: "dual_buttons"` — renders side-by-side colored buttons (e.g. green `ON` / red `OFF`) synced to `state_reading`, automatically greying out the currently active button.
   - `mode: "toggle"` — renders a live Switch bound to `state_reading` so external state changes update dynamically.
