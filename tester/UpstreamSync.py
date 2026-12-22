@@ -129,6 +129,12 @@ class _PostgresUpstreamAdapter:
         """Insert *run* and all its results under a new upstream ``run_id``; returns it or None if already synced."""
         if self.has_synced(station_id, "run", local_run_id):
             return None
+        # Already upstream under its run_uuid (e.g. the local ledger was lost or the
+        # local DB restored from a backup): link it instead of inserting a duplicate.
+        existing = self._db.find_run_by_uuid(getattr(run, 'run_uuid', '') or '')
+        if existing is not None:
+            self._record_ledger(station_id, "run", local_run_id, existing)
+            return None
         upstream_run_id = self._db.create_run(run)
         for res in run.test_results:
             self._db.append_result(res, upstream_run_id)
@@ -181,6 +187,9 @@ class _PostgresUpstreamAdapter:
         finally:
             self._db._return_connection(conn)
 
+    def schema_status(self) -> dict[str, Any]:
+        return self._db.schema_status()
+
     def close(self) -> None:
         self._db.close()
 
@@ -207,6 +216,7 @@ class UpstreamSyncManager:
         self._last_sync_at = ""
         self._last_error = ""
         self._last_result: dict[str, Any] = {}
+        self._upstream_schema: dict[str, Any] | None = None   # schema_status() of the upstream DB at the last sync
 
     @property
     def _is_sqlite_local(self) -> bool:
@@ -292,6 +302,7 @@ class UpstreamSyncManager:
             "last_error": last_error,
             "last_synced_run_id": last_synced_run_id,
             "pending_runs": pending_runs,
+            "upstream_schema": self._upstream_schema,
             "last_result": self._last_result,
         }
 
@@ -346,6 +357,13 @@ class UpstreamSyncManager:
             try:
                 upstream = self._upstream_factory(url)
                 local = self._local_db.db
+                if hasattr(upstream, "schema_status"):
+                    self._upstream_schema = upstream.schema_status()
+                    if self._upstream_schema.get("state") == "newer":
+                        LOGGER.warning(
+                            f"Upstream database schema v{self._upstream_schema.get('database')} is newer than "
+                            f"this framework's v{self._upstream_schema.get('framework')}; syncing without "
+                            "migrating it. Update the tester framework.")
 
                 # 1. Sync completed runs (each gets a new globally unique run_id upstream)
                 run_cursor = local.get_sync_cursor("run")

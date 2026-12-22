@@ -162,6 +162,43 @@ Several test stations can write to the same **PostgreSQL** database. Every run r
 - Operator accounts live in the same database, so they are shared by all stations. **Admin → Clear database** deletes the runs of *all* stations.
 - Stations can be upgraded one at a time: the first station running a newer framework version adds any new columns automatically, and stations on older versions keep working with the extra columns.
 
+## Schema Reference
+
+Both backends create the same tables on start-up and add missing columns and indexes automatically. The fleet monitor and other readers can rely on the tables below; columns are only ever **added**, never renamed or removed. Dates in `start_date`, `end_date` and `results.date` are the station's local time with no offset (`YYYY-MM-DD HH:MM:SS.ffffff`); use `started_at` / `ended_at` for comparisons across stations.
+
+### Schema version
+
+The `schema_version` table holds a single row (`id = 1`): `version` (integer), `framework_version` and `updated_at`. The framework's version is `DatabaseInterface.SCHEMA_VERSION` (currently **1**); `db.schema_status()` returns `{"database", "framework", "state"}` where `state` is `current`, `older`, `newer` or `unknown`.
+
+- A new database is created at the framework's version; an older one is migrated and raised to it.
+- A database written by a **newer** framework is never lowered or migrated back: a station with an older framework keeps working with the columns it knows, logs a warning and reports `state: newer`. Update that station.
+- The upstream schema state from the last sync is in `GET /api/station/sync` (`upstream_schema`).
+- Bump `SCHEMA_VERSION` whenever a table, column or index is added or changed, and add a line to the history below.
+
+| Version | Change |
+|---|---|
+| 1 | First versioned schema: adds `runs.run_uuid`, `runs.started_at`, `runs.ended_at`, `runs.reference`, the `schema_version` table and the indexes below. |
+
+### Tables
+
+| Table | Key | Columns |
+|---|---|---|
+| `runs` | `run_id` | `tester`, `tester_ver`, `dut`, `dut_desc`, `dut_product_id`, `dut_image`, `program`, `program_desc`, `start_date`, `end_date`, `result`, `log` (JSON list, large), `attachment` (zip, large), `program_modified`, `program_attr` (JSON), `operator`, `serial_number`, `config_hash`, `station_config_hash`, `station_id`, `hostname`, `framework_version`, `python_version`, `os`, `metadata` (JSON), `abort_reason`, `aborted_by`, `lock_status`, `lock_details` (JSON), `run_kind`, `calibrations` (JSON), `software` (JSON), `reference` (JSON), `run_uuid`, `started_at`, `ended_at` |
+| `results` | `result_id` | `run_id`, `date`, `suite`, `name`, `tolerance` (JSON text), `value` (text; parse with `TestResultFactory`), `unit`, `result`, `comment`, `infoonly`, `skip`, `attr` (JSON), `result_type`, `role` (`testcase`, `setup`, `cleanup`) |
+| `operators` | `operator_id` | `username` (unique), `display_name`, `password_hash`, `role`, `active` |
+| `station_locks` | `station_id` | `locked`, `locked_by`, `locked_at`, `note`, `manifest` (JSON), `last_seen_manifest` (JSON) |
+| `maintenance_operations` | `id` | `timestamp`, `station_id`, `operator`, `event_type`, `category`, `summary`, `asset`, `result`, `run_id`, `corrects_id`, `details` (JSON). Audit history and the maintenance log (append-only). |
+| `calibration_state` | `station_id`, `cal_id` | `state`, `last_pass_run_id`, `updated_at` |
+| `schema_version` | `id` (always 1) | `version`, `framework_version`, `updated_at` |
+| `sync_state` | `entity_type` | `last_synced_id`, `last_sync_at`, `last_error` (local SQLite only) |
+| `sync_ledger` | `source_station_id`, `entity_type`, `source_id` | `upstream_id`, `synced_at` (upstream PostgreSQL only) |
+
+Indexes: `idx_runs_run_uuid` (`runs.run_uuid`), `idx_runs_station_start` (`runs.station_id, start_date`), `idx_results_run_id` (`results.run_id`). On a large existing database the first start-up after upgrading builds them once, which can take a while.
+
+**Run identity and time.** `run_uuid` is a random UUID created when the run starts; it is the same in the local and upstream databases (the upstream `run_id` differs) and links a run to anything that refers to it from outside. Upstream sync links a run that is already upstream under its `run_uuid` instead of inserting it again (for example after the local DB was restored from a backup). `started_at` / `ended_at` are ISO 8601 with the station's UTC offset at that moment, e.g. `2026-12-21T15:04:05.123456+02:00`, so they stay correct across sites and daylight-saving changes. Runs recorded before schema version 1 have these three columns empty; for them only the local `start_date` / `end_date` are known.
+
+Analytic queries should never select `runs.log` or `runs.attachment`.
+
 ## Migration from SQLite to PostgreSQL
 
 If you have existing SQLite data that you want to migrate to PostgreSQL:

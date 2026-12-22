@@ -5,6 +5,15 @@ from ..TestResult import TestResult
 from ..TestRun import TestRun
 
 
+def _framework_version() -> str:
+    """Installed version of the tester package ('' when not installed)."""
+    try:
+        from importlib.metadata import PackageNotFoundError, version
+        return version('tester')
+    except Exception:
+        return ''
+
+
 class DatabaseInterface(ABC):
     """Abstract base class for database implementations."""
 
@@ -12,10 +21,62 @@ class DatabaseInterface(ABC):
     # Existing databases are migrated by adding any that are missing.
     RUN_TRACE_COLS = ('station_id', 'hostname', 'framework_version', 'python_version', 'os',
                       'metadata', 'abort_reason', 'aborted_by', 'lock_status', 'lock_details',
-                      'run_kind', 'calibrations', 'software', 'reference')
+                      'run_kind', 'calibrations', 'software', 'reference',
+                      'run_uuid', 'started_at', 'ended_at')
     # Subset that can change while the run executes; rewritten by update_run_end().
-    RUN_END_TRACE_COLS = ('metadata', 'abort_reason', 'aborted_by', 'calibrations', 'reference')
+    RUN_END_TRACE_COLS = ('metadata', 'abort_reason', 'aborted_by', 'calibrations', 'reference', 'ended_at')
     RUN_JSON_COLS = ('metadata', 'lock_details', 'calibrations', 'software', 'reference')
+
+    #: Version of the database schema this framework writes, stored in the
+    #: ``schema_version`` table. Bump it whenever a table, column or index is added
+    #: or changed, and describe the change in doc/DATABASE_SETUP.md ("Schema reference").
+    SCHEMA_VERSION = 1
+    SCHEMA_VERSION_TABLE = 'schema_version'
+    #: Indexes created on start-up (``CREATE INDEX IF NOT EXISTS``) in both backends.
+    INDEXES = (
+        ('idx_runs_run_uuid', 'runs', 'run_uuid'),
+        ('idx_runs_station_start', 'runs', 'station_id, start_date'),
+        ('idx_results_run_id', 'results', 'run_id'),
+    )
+
+    def _schema_version_to_store(self, stored) -> int | None:
+        """The version to write after start-up migration, or None to leave the stored one.
+
+        A database written by a newer framework is never downgraded: this station
+        keeps working with the columns it knows (new columns are only ever added),
+        and :meth:`schema_status` reports it as ``newer``.
+        """
+        try:
+            stored = int(stored) if stored is not None else None
+        except (TypeError, ValueError):
+            stored = None
+        if stored is not None and stored > self.SCHEMA_VERSION:
+            print(f"WARNING: database schema version {stored} is newer than this framework's "
+                  f"({self.SCHEMA_VERSION}); not migrating it. Update the tester framework.")
+            return None
+        return None if stored == self.SCHEMA_VERSION else self.SCHEMA_VERSION
+
+    def schema_status(self) -> dict:
+        """``{'database': n | None, 'framework': SCHEMA_VERSION, 'state': 'current' | 'older' | 'newer' | 'unknown'}``."""
+        try:
+            stored = self._read_schema_version()
+        except Exception:
+            stored = None
+        if stored is None:
+            state = 'unknown'
+        elif stored == self.SCHEMA_VERSION:
+            state = 'current'
+        else:
+            state = 'newer' if stored > self.SCHEMA_VERSION else 'older'
+        return {'database': stored, 'framework': self.SCHEMA_VERSION, 'state': state}
+
+    def _read_schema_version(self) -> int | None:
+        """The schema version stored in the database (None when not recorded)."""
+        return None
+
+    def find_run_by_uuid(self, run_uuid: str) -> int | None:
+        """``run_id`` of the run with this ``run_uuid``, or None."""
+        return None
 
     @staticmethod
     def _run_trace_values(run: TestRun, cols=RUN_TRACE_COLS) -> tuple:
