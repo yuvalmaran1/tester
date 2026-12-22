@@ -502,6 +502,19 @@
             "description": "Checks the reference sensor by testing the golden unit (serial SSB-GOLDEN-01)."
         }
     ],
+    "reference_units": [
+        {
+            "_comment": "The golden unit used by 'Golden Unit Verification'. Besides its normal limits, each listed result must be within the allowed difference of this unit's known value. Because a reference unit is registered for the Smart Sensor Board, its verification program only runs on it.",
+            "serial_number": "SSB-GOLDEN-01",
+            "dut": "Smart Sensor Board",
+            "name": "Golden sensor board #1",
+            "description": "Characterised against the lab reference; stored in the fixture drawer.",
+            "references": [
+                {"suite": "Golden Unit Check", "test": "Golden Temperature Error", "value": 0.0, "max_diff": 1.2},
+                {"suite": "Golden Unit Check", "test": "Golden Humidity Error", "value": 0.0, "max_diff": 3.5}
+            ]
+        }
+    ],
     "maintenance_categories": [
         "Pogo pin replacement",
         "Fixture cleaning",

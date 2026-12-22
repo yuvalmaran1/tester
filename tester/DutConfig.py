@@ -16,6 +16,7 @@ from .TestCase import TestCase
 from .TestProgram import RUN_KINDS
 from .Calibration import CalibrationDef
 from .Maintenance import parse_maintenance_categories
+from .ReferenceUnits import ReferenceUnit
 
 # Marks a suite that is stored in its own file (a ``{"path": ...}`` entry in duts.json)
 FILE_KEY = '_file'
@@ -207,6 +208,41 @@ def _check_calibrations(data, errors) -> set:
     return ids
 
 
+def _check_reference_units(data, errors) -> None:
+    """Validate the top-level ``reference_units`` list against the declared DUTs and tests."""
+    items = data.get('reference_units')
+    if items is None:
+        return
+    if not isinstance(items, list):
+        errors.append({'path': ['reference_units'], 'message': "reference_units must be a list"})
+        return
+    duts = {d.get('name'): d for d in data.get('duts', []) if isinstance(d, dict)}
+    seen = set()
+    for ui, item in enumerate(items):
+        up = ['reference_units', ui]
+        try:
+            u = ReferenceUnit.from_dict(item)
+        except ValueError as e:
+            errors.append({'path': up, 'message': str(e)})
+            continue
+        if (u.dut, u.serial_number) in seen:
+            errors.append({'path': up, 'message': f"Reference unit '{u.serial_number}' is declared twice "
+                                                  f"for DUT '{u.dut}'"})
+        seen.add((u.dut, u.serial_number))
+        dut = duts.get(u.dut)
+        if dut is None:
+            errors.append({'path': up, 'message': f"Reference unit '{u.serial_number}': unknown DUT '{u.dut}'"})
+            continue
+        tests = {(ts.get('name'), tc.get('name')) for ts in dut.get('testsuites', []) or []
+                 for tc in ts.get('testcases', []) or []}
+        for ri, r in enumerate(u.references):
+            if not any(r.matches(s, t) for s, t in tests):
+                where = f"suite '{r.suite}', " if r.suite else ''
+                errors.append({'path': up + ['references', ri],
+                               'message': f"Reference unit '{u.serial_number}': no test {where}'{r.test}' "
+                                          f"in DUT '{u.dut}'"})
+
+
 def validate_dut_config(data) -> list:
     """Check a duts.json structure; returns [{'path': [...], 'message': str}] (empty when valid).
 
@@ -218,6 +254,7 @@ def validate_dut_config(data) -> list:
     if not isinstance(data, dict) or not isinstance(data.get('duts'), list) or not data['duts']:
         return [{'path': [], 'message': 'The configuration must contain at least one DUT'}]
     cal_ids = _check_calibrations(data, errors)
+    _check_reference_units(data, errors)
     try:
         parse_maintenance_categories(data)
     except ValueError as e:

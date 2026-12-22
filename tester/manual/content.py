@@ -86,6 +86,8 @@ Some tests can only be trusted when the station itself has been checked. The tes
 | Self-test | A quick check that the instruments and fixture work, often required once a day. |
 | Verification | Testing a reference (golden) unit to confirm the station measures correctly. |
 
+For a verification, pick the **Reference Unit** from the list where the serial number is usually entered. The station compares each result with the value known for that unit, as well as with the normal limits; a result too far from it fails, and the verification fails with it. Units that are not registered as reference units cannot be used. The run report lists every compared value in its **Reference Unit** table.
+
 Each one stays valid for a number of days and/or production runs after its program last **passed on this station**. The programs and tests that need it are blocked once it expires, fails, or has never been done. The calibrations and self-tests of this tester, and what needs them, are listed in the *Devices and test programs* chapter.
 
 ## Status on the Dashboard
@@ -198,7 +200,7 @@ Some programs (for example calibration) can only be run by administrators; they 
 
 Administrators also see a **DUT Editor** entry in the side bar. It shows the products (DUTs), their test suites, test cases and programs as a tree on the left; select an item to change it on the right. Use the **Add**, delete and move buttons above the tree, or drag items to reorder them — drag a test suite onto a program to add it to that program. Changes are only used after **Save & Apply**, which checks the configuration, keeps a backup of the previous one and reloads the programs. Items with a red mark have errors that must be fixed first. The editor cannot be used while a test is running.
 
-**Calibrations & self-tests**, above the tree, lists the station calibrations, self-tests and verifications: the program that performs each, and how many days and/or production runs a pass stays valid (with an optional *due soon* warning). Programs, suites and test cases choose what they need under **Requires**. The same section holds the **Maintenance log categories** offered when adding a maintenance entry; they are part of the tester configuration, so every station offers the same list.
+**Calibrations & self-tests**, above the tree, lists the station calibrations, self-tests and verifications: the program that performs each, and how many days and/or production runs a pass stays valid (with an optional *due soon* warning). Programs, suites and test cases choose what they need under **Requires**. **Reference units** lists the golden units: their serial number, device, and the known value and allowed difference (absolute, or a percentage of the value) for each test they check. The same section holds the **Maintenance log categories** offered when adding a maintenance entry; they are part of the tester configuration, so every station offers the same list.
 
 > The DUT configuration is part of the tester software. Saving it with the editor on an installed station shows the software as *modified* and blocks runs, and an upgrade replaces it. Use the editor on an engineering station; ship changes as a new tester release.
 """

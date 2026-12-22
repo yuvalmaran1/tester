@@ -474,7 +474,96 @@ export function CalibrationsEditor({ model, issues, readOnly, onChange }) {
                     ))}
                 </div>
             )}
+            <ReferenceUnits model={model} readOnly={readOnly} onChange={onChange} />
             <MaintenanceCategories model={model} readOnly={readOnly} onChange={onChange} />
+        </div>
+    );
+}
+
+/** Test cases of a DUT, as [{suite, test}], for the reference value pickers. */
+function dutTests(dut) {
+    const out = [];
+    (dut?.testsuites || []).forEach((st) => (st.testcases || []).forEach((t) => out.push({ suite: st.name, test: t.name })));
+    return out;
+}
+
+/** Editor for the top-level `reference_units` list: golden units and their known values. */
+function ReferenceUnits({ model, readOnly, onChange }) {
+    const units = model.reference_units || [];
+    const set = (fn) => { if (!readOnly) onChange((m) => { m.reference_units = m.reference_units || []; fn(m.reference_units, m); if (!m.reference_units.length) delete m.reference_units; }); };
+    const editAt = (i, fn) => set((arr) => fn(arr[i]));
+    const add = () => set((arr, m) => {
+        const d = (m.duts || []).find((x) => (x.programs || []).some((p) => p.kind === 'verification')) || m.duts[0] || { name: '' };
+        const first = dutTests(d)[0];
+        arr.push({ serial_number: '', dut: d.name, name: '',
+            references: [first ? { suite: first.suite, test: first.test, value: 0, max_diff: 0 } : { test: '', value: 0, max_diff: 0 }] });
+    });
+    const verifiers = (dutName) => ((model.duts || []).find((d) => d.name === dutName)?.programs || []).filter((p) => p.kind === 'verification');
+    return (
+        <div style={{ marginTop: '1.5rem' }}>
+            <Card title="Reference units" extra={units.length ? `${units.length} registered` : 'none registered'}>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 10 }}>
+                    Golden units with known values. A verification program run on one of them also compares each listed result
+                    with its reference value and fails it outside the allowed difference. When a DUT has reference units, its
+                    verification programs only run on them.
+                </div>
+                {units.map((u, i) => {
+                    const dut = (model.duts || []).find((d) => d.name === u.dut);
+                    const tests = dutTests(dut);
+                    const progs = verifiers(u.dut);
+                    const testOptions = [{ value: '', label: 'Select…' }, ...tests.map((t) => ({ value: `${t.suite}\u0000${t.test}`, label: `${t.suite} › ${t.test}` }))];
+                    const refs = u.references || [];
+                    const editRef = (j, fn) => editAt(i, (o) => { o.references = o.references || []; fn(o.references[j], o.references); });
+                    return (
+                        <section key={i} style={{ border: '1px solid var(--border)', borderRadius: 6, padding: '0.75rem', marginBottom: '0.75rem' }}>
+                            <Grid cols={3}>
+                                <Field label="Serial number"><TextInput value={u.serial_number} label="Reference serial number" mono onCommit={(v) => editAt(i, (o) => { o.serial_number = String(v ?? '').trim(); })} /></Field>
+                                <Field label="Name"><TextInput value={u.name} label="Reference unit name" placeholder="e.g. Golden unit #1" onCommit={(v) => editAt(i, (o) => setOpt(o, 'name', v))} /></Field>
+                                <Field label="Device (DUT)" hint={progs.length ? undefined : 'This DUT has no verification program yet'}>
+                                    <Select label="Reference unit DUT" value={u.dut || ''} options={[{ value: '', label: 'Select…' }, ...(model.duts || []).map((d) => ({ value: d.name, label: d.name }))]}
+                                        onChange={(v) => editAt(i, (o) => { o.dut = v; })} />
+                                </Field>
+                            </Grid>
+                            <div style={{ marginTop: 10 }}>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,2.2fr) minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr) auto', gap: '0.4rem 0.6rem', alignItems: 'center', fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                    <span>Test</span><span>Reference value</span><span>Allowed difference</span><span>Of</span><span />
+                                    {refs.map((r, j) => {
+                                        const pct = r.max_diff_pct !== undefined;
+                                        const key = r.suite ? `${r.suite}\u0000${r.test}` : (tests.find((t) => t.test === r.test) ? `${tests.find((t) => t.test === r.test).suite}\u0000${r.test}` : '');
+                                        return [
+                                            <Select key={`t${j}`} label={`Reference ${j + 1} test`} value={key} options={testOptions}
+                                                onChange={(v) => editRef(j, (o) => { const [suite, test] = v.split('\u0000'); o.suite = suite || undefined; o.test = test || ''; if (!o.suite) delete o.suite; })} />,
+                                            <NumberInput key={`v${j}`} value={r.value} label={`Reference ${j + 1} value`} onCommit={(v) => editRef(j, (o) => { o.value = v ?? 0; })} />,
+                                            <NumberInput key={`d${j}`} value={pct ? r.max_diff_pct : r.max_diff} label={`Reference ${j + 1} allowed difference`}
+                                                onCommit={(v) => editRef(j, (o) => { if (pct) o.max_diff_pct = v ?? 0; else o.max_diff = v ?? 0; })} />,
+                                            <Select key={`u${j}`} label={`Reference ${j + 1} difference unit`} value={pct ? 'pct' : 'abs'}
+                                                options={[{ value: 'abs', label: 'test unit' }, { value: 'pct', label: '% of reference' }]}
+                                                onChange={(v) => editRef(j, (o) => {
+                                                    const n = o.max_diff_pct ?? o.max_diff ?? 0;
+                                                    delete o.max_diff; delete o.max_diff_pct;
+                                                    if (v === 'pct') o.max_diff_pct = n; else o.max_diff = n;
+                                                })} />,
+                                            readOnly ? <span key={`x${j}`} /> : (
+                                                <button key={`x${j}`} type="button" className="dte-link" style={{ color: '#ef4444' }} aria-label={`Remove reference ${j + 1}`}
+                                                    onClick={() => editRef(j, (_o, arr) => { arr.splice(j, 1); })}>Remove</button>
+                                            ),
+                                        ];
+                                    })}
+                                </div>
+                                {!readOnly && (
+                                    <div style={{ display: 'flex', gap: 12, marginTop: 8, flexWrap: 'wrap' }}>
+                                        <button type="button" className="dte-link" onClick={() => editAt(i, (o) => { o.references = [...(o.references || []), { test: '', value: 0, max_diff: 0 }]; })}>+ Add reference value</button>
+                                        <button type="button" className="dte-link" style={{ color: '#ef4444' }} onClick={() => set((arr) => { arr.splice(i, 1); })}>Remove unit</button>
+                                    </div>
+                                )}
+                            </div>
+                        </section>
+                    );
+                })}
+                {!readOnly && (
+                    <button type="button" className="dte-tb dte-add" onClick={add}><Icon name="plus" size={14} /> Add reference unit</button>
+                )}
+            </Card>
         </div>
     );
 }

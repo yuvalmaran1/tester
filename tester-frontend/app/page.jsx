@@ -304,6 +304,10 @@ export default function Home() {
         !_.get(activeProgram, 'has_sn_generator', false));
     const activeKind = runKindOf(_.get(activeProgram, 'kind'));
     const snMissing = !running && needsSerial && !serialNumber;
+    // Verification programs on a DUT with reference units only run on one of them
+    const referenceUnits = _.get(activeProgram, 'reference_units', []) || [];
+    const snNotReference = !running && referenceUnits.length > 0 && !!serialNumber
+        && !referenceUnits.some((u) => u.serial_number === serialNumber);
     const calibration = _.get(tester, 'calibration', null);
     const calBlocked = !running && (calibration?.blocking?.length > 0) && !calibration?.override;
     const faults = _.get(tester, 'faults', []) || [];
@@ -358,7 +362,7 @@ export default function Home() {
                             <div className="relative group">
                                 <button
                                     onClick={runProgram}
-                                    disabled={stopping || snMissing || calBlocked || outOfService}
+                                    disabled={stopping || snMissing || snNotReference || calBlocked || outOfService}
                                     className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all duration-200 disabled:opacity-40"
                                     style={running
                                         ? { backgroundColor: 'rgba(239,68,68,0.12)', color: '#f87171', border: '1px solid rgba(239,68,68,0.35)' }
@@ -370,10 +374,10 @@ export default function Home() {
                                         : <><span>▶</span> Run</>
                                     }
                                 </button>
-                                {(snMissing || calBlocked || outOfService) && (
+                                {(snMissing || snNotReference || calBlocked || outOfService) && (
                                     <div className="absolute bottom-full right-0 mb-1.5 px-2 py-1 rounded text-xs whitespace-nowrap pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity"
                                         style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--fail)', border: '1px solid rgba(239,68,68,0.3)' }}>
-                                        {outOfService ? 'Station out of service (open fault)' : snMissing ? 'Serial number required' : 'Run blocked (see below)'}
+                                        {outOfService ? 'Station out of service (open fault)' : snMissing ? 'Serial number required' : snNotReference ? 'Not a registered reference unit' : 'Run blocked (see below)'}
                                     </div>
                                 )}
                             </div>
@@ -493,22 +497,52 @@ export default function Home() {
                     {needsSerial && (
                         <div>
                             <label className="block text-xs font-medium mb-1" style={{ color: snMissing ? 'var(--fail)' : 'var(--text-muted)' }}>
-                                Unit Serial Number {snMissing && <span style={{ fontWeight: 400 }}>— required</span>}
+                                {referenceUnits.length > 0 ? 'Reference Unit' : 'Unit Serial Number'} {snMissing && <span style={{ fontWeight: 400 }}>— required</span>}
                             </label>
-                            <input
-                                type="text"
-                                value={serialNumber}
-                                onChange={e => handleSerialChange(e.target.value)}
-                                disabled={running}
-                                placeholder="Scan or enter serial number…"
-                                style={{
-                                    width: '100%', padding: '0.45rem 0.75rem',
-                                    background: 'var(--bg-base)',
-                                    border: `1px solid ${snMissing ? 'rgba(239,68,68,0.5)' : 'var(--border)'}`,
-                                    borderRadius: 6, color: 'var(--text-primary)', fontSize: '0.875rem',
-                                    outline: 'none', opacity: running ? 0.5 : 1,
-                                }}
-                            />
+                            {referenceUnits.length > 0 ? (
+                                <>
+                                    <select
+                                        value={referenceUnits.some((u) => u.serial_number === serialNumber) ? serialNumber : ''}
+                                        onChange={e => handleSerialChange(e.target.value)}
+                                        disabled={running}
+                                        aria-label="Reference unit"
+                                        style={{
+                                            width: '100%', padding: '0.45rem 0.75rem',
+                                            background: 'var(--bg-base)',
+                                            border: `1px solid ${snMissing || snNotReference ? 'rgba(239,68,68,0.5)' : 'var(--border)'}`,
+                                            borderRadius: 6, color: 'var(--text-primary)', fontSize: '0.875rem',
+                                            outline: 'none', opacity: running ? 0.5 : 1,
+                                        }}
+                                    >
+                                        <option value="">Select the reference unit…</option>
+                                        {referenceUnits.map((u) => (
+                                            <option key={u.serial_number} value={u.serial_number}>
+                                                {u.name ? `${u.name} — ${u.serial_number}` : u.serial_number}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    <div className="text-xs mt-1" style={{ color: snNotReference ? 'var(--fail)' : 'var(--text-muted)' }}>
+                                        {snNotReference
+                                            ? `'${serialNumber}' is not a registered reference unit.`
+                                            : 'Results are also compared with this unit\'s reference values.'}
+                                    </div>
+                                </>
+                            ) : (
+                                                        <input
+                                    type="text"
+                                    value={serialNumber}
+                                    onChange={e => handleSerialChange(e.target.value)}
+                                    disabled={running}
+                                    placeholder="Scan or enter serial number…"
+                                    style={{
+                                        width: '100%', padding: '0.45rem 0.75rem',
+                                        background: 'var(--bg-base)',
+                                        border: `1px solid ${snMissing ? 'rgba(239,68,68,0.5)' : 'var(--border)'}`,
+                                        borderRadius: 6, color: 'var(--text-primary)', fontSize: '0.875rem',
+                                        outline: 'none', opacity: running ? 0.5 : 1,
+                                    }}
+                                />
+                            )}
                         </div>
                     )}
 

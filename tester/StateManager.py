@@ -217,10 +217,19 @@ class StateManagerMixin:
                 "has_sn_generator": self.active_program.sn_generator is not None,
                 "kind": self.active_program.kind,
                 "needs_serial_number": self.active_program.needs_serial_input,
+                "reference_units": self._program_reference_units(),
             }
             self._update_tester(emit)
             if emit:
                 self.interface.emit_event(TesterRequest.ActiveProgram.value, self.state['program'])
+
+    def _program_reference_units(self) -> list:
+        """Registered reference units the active verification program can run on."""
+        if self.active_program is None or self.active_program.kind != 'verification' or not self.active_dut:
+            return []
+        from .ReferenceUnits import units_for_dut
+        return [{'serial_number': u.serial_number, 'name': u.name, 'description': u.description}
+                for u in units_for_dut(getattr(self, 'reference_units', []), self.active_dut.name)]
 
     def _update_run(self, emit=True):
         if self.test_run:

@@ -647,6 +647,9 @@ class TestReport:
         cal_panel = self._pdf_calibration_panel(paragraph, label_style, heading_style, body_style, content_width)
         if cal_panel is not None:
             story.extend([Spacer(1, 3 * mm), cal_panel])
+        ref_panel = self._pdf_reference_panel(paragraph, label_style, heading_style, body_style, content_width)
+        if ref_panel is not None:
+            story.extend([Spacer(1, 3 * mm), ref_panel])
 
         extra_panels = []
         if self.run.program_attr:
@@ -1595,6 +1598,121 @@ class TestReport:
             + '</div>'
         )
 
+    # ------------------------------------------------------- reference unit
+
+    @staticmethod
+    def _ref_num(v) -> str:
+        if v is None or v == '':
+            return '-'
+        try:
+            return f"{float(v):.6g}"
+        except (TypeError, ValueError):
+            return str(v)
+
+    def _reference_rows(self) -> list:
+        """Rows of the "Reference Unit" table: one per compared test, then those not run."""
+        ref = getattr(self.run, 'reference', None) or {}
+        rows = []
+        for c in ref.get('checks', []):
+            unit = c.get('unit') or ''
+            diff = c.get('diff')
+            rows.append({
+                'suite': c.get('suite', ''), 'test': c.get('test', ''),
+                'value': self._ref_num(c.get('value')) + (f" {unit}" if c.get('value') is not None and unit else ''),
+                'reference': self._ref_num(c.get('reference')) + (f" {unit}" if unit else ''),
+                'diff': '-' if diff is None else f"{diff:+.6g}",
+                'allowed': c.get('allowed_str') or self._ref_num(c.get('allowed')),
+                'result': 'PASS' if c.get('ok') else ('ERROR' if c.get('note') else 'FAIL'),
+            })
+        for n in ref.get('not_run', []):
+            rows.append({'suite': n.get('suite') or '-', 'test': n.get('test', ''), 'value': '-',
+                         'reference': '-', 'diff': '-', 'allowed': '-', 'result': 'NOT RUN'})
+        return rows
+
+    def _reference_status_line(self) -> str:
+        ref = getattr(self.run, 'reference', None) or {}
+        if not ref:
+            return ''
+        label = ref.get('name') or ref.get('serial_number', '')
+        sn = ref.get('serial_number', '')
+        checks = ref.get('checks', [])
+        failed = sum(1 for c in checks if not c.get('ok'))
+        head = f"{label} (serial {sn})" if label != sn else f"Serial {sn}"
+        text = (f"{head}: {len(checks) - failed} of {len(checks)} reference values within the allowed difference"
+                if checks else f"{head}: no reference value was compared")
+        if ref.get('not_run'):
+            text += f"; {len(ref['not_run'])} not run"
+        return text
+
+    def _generate_reference_html(self):
+        ref = getattr(self.run, 'reference', None) or {}
+        if not ref:
+            return ''
+        e = lambda v: html_escape(str(v if v not in (None, '') else '-'))
+        body = ''
+        for r in self._reference_rows():
+            palette = r['result'] if r['result'] in ('PASS', 'FAIL', 'ERROR') else 'SKIPPED'
+            p = self._get_result_palette(palette)
+            badge = (f'<span class="badge" style="color:{p["color"]};background:{p["bg"]};'
+                     f'border:1px solid {p["border"]}">{html_escape(r["result"])}</span>')
+            body += (f'<tr><td>{e(r["suite"])}</td><td>{e(r["test"])}</td><td>{e(r["value"])}</td>'
+                     f'<td>{e(r["reference"])}</td><td>{e(r["diff"])}</td><td>{e(r["allowed"])}</td>'
+                     f'<td class="text-center">{badge}</td></tr>')
+        failed = any(not c.get('ok') for c in ref.get('checks', []))
+        status_style = 'color:#e11d48;font-weight:600' if failed else 'color:var(--text-secondary, #526077)'
+        return (
+            '<div class="card">'
+            '<div class="card-title">Reference Unit</div>'
+            f'<p style="margin:0 0 8px;{status_style}">{html_escape(self._reference_status_line())}</p>'
+            + ('<div class="table-wrapper"><table class="attr-table">'
+               '<thead><tr><th>Suite</th><th>Test</th><th>Measured</th><th>Reference</th>'
+               '<th>Difference</th><th>Allowed</th><th class="text-center">Result</th></tr></thead>'
+               f'<tbody>{body}</tbody></table></div>' if body else '')
+            + '</div>'
+        )
+
+    def _pdf_reference_panel(self, paragraph, label_style, heading_style, body_style, width):
+        """PDF "Reference Unit" panel, or None for runs that did not use a reference unit."""
+        ref = getattr(self.run, 'reference', None) or {}
+        if not ref:
+            return None
+        inner = width - 7 * mm
+        heads = ["Suite", "Test", "Measured", "Reference", "Difference", "Allowed", "Result"]
+        fixed = [30 * mm, 30 * mm, 22 * mm, 30 * mm, 18 * mm]
+        rows = [[paragraph(h.upper(), label_style) for h in heads]]
+        for r in self._reference_rows():
+            palette = r['result'] if r['result'] in ('PASS', 'FAIL', 'ERROR') else 'SKIPPED'
+            style = ParagraphStyle(f"RefRes{palette}", parent=label_style, fontName=self.PDF_FONT_BOLD,
+                                   fontSize=7.0, leading=8.6, alignment=TA_CENTER,
+                                   textColor=colors.HexColor(self._pdf_result_color(palette)))
+            rows.append([paragraph(r['suite'], body_style), paragraph(r['test'], body_style),
+                         paragraph(r['value'], body_style), paragraph(r['reference'], body_style),
+                         paragraph(r['diff'], body_style), paragraph(r['allowed'], body_style),
+                         paragraph(r['result'], style)])
+        free = (inner - sum(fixed)) / 2
+        table = Table(rows, colWidths=[free, free] + fixed, repeatRows=1, style=TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 1 * mm),
+            ("TOPPADDING", (0, 0), (-1, -1), 0.7 * mm), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.7 * mm),
+            ("LINEBELOW", (0, 0), (-1, -1), 0.25, colors.HexColor("#e2e8f0")),
+        ]))
+        failed = any(not c.get('ok') for c in ref.get('checks', []))
+        status_style = ParagraphStyle(
+            "RefStatus", parent=body_style, fontSize=7.4, leading=9.2,
+            fontName=self.PDF_FONT_BOLD if failed else body_style.fontName,
+            textColor=colors.HexColor("#be123c" if failed else "#526077"))
+        content = [[paragraph(self._reference_status_line(), status_style)]]
+        if len(rows) > 1:
+            content.append([table])
+        return Table([[paragraph("REFERENCE UNIT", heading_style)]] + content, colWidths=[width],
+                     style=TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), colors.white),
+            ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#dbe3ef")),
+            ("LEFTPADDING", (0, 0), (-1, -1), 3.5 * mm), ("RIGHTPADDING", (0, 0), (-1, -1), 3.5 * mm),
+            ("TOPPADDING", (0, 0), (-1, -1), 0.6 * mm), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.8 * mm),
+            ("TOPPADDING", (0, 0), (-1, 0), 1.4 * mm), ("BOTTOMPADDING", (0, -1), (-1, -1), 1.8 * mm),
+        ]))
+
     @staticmethod
     def _metadata_value_str(value):
         if isinstance(value, str):
@@ -1997,6 +2115,7 @@ html[data-theme="dark"] .company-logo{background:rgba(255,255,255,0.95);padding:
         station_html = self._generate_station_html(tester_ver, fw_ver)
         metadata_html = self._generate_metadata_html()
         calibration_html = self._generate_calibration_html()
+        reference_html = self._generate_reference_html()
 
         css = self._get_css()
 
@@ -2105,6 +2224,9 @@ html[data-theme="dark"] .company-logo{background:rgba(255,255,255,0.95);padding:
 
             # Calibration state at run start
             f'{calibration_html}\n'
+
+            # Reference unit comparison (verification runs)
+            f'{reference_html}\n'
 
             # Run metadata
             f'{metadata_html}\n'

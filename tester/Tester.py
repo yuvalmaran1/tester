@@ -42,6 +42,7 @@ from .RunExecutor import RunExecutorMixin
 from .StateManager import StateManagerMixin
 from .CalibrationManager import CalibrationMixin
 from .Calibration import CalibrationRequiredError, parse_calibrations
+from .ReferenceUnits import ReferenceUnitError, parse_reference_units
 from . import Maintenance
 from .Operator import hash_password, verify_password
 from .manual import MANUAL_FILE
@@ -82,6 +83,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
         self.duts_configuration = duts_doc.get('configuration') or {}
         self.duts = self.populate_duts(duts_doc)
         self._init_calibrations(duts_doc)
+        self.reference_units = parse_reference_units(duts_doc)
+        self._reference_unit = None
         with open(config.duts_file, 'rb') as _f:
             self.config_hash = hashlib.sha256(_f.read()).hexdigest()
         self.duts_path = pathlib.Path(config.duts_file).parent.resolve()
@@ -305,7 +308,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
             return
         try:
             self.run()
-        except (PermissionError, Maintenance.StationFaultError) as e:
+        except (PermissionError, Maintenance.StationFaultError, ReferenceUnitError) as e:
             self.logger.warning(f"Run refused: {e}")
 
     def _stop_run_handler(self):
@@ -399,6 +402,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
             new_duts = self.populate_duts(copy.deepcopy(new_doc))
             new_calibrations = parse_calibrations(new_doc)
             new_categories = Maintenance.parse_maintenance_categories(new_doc)
+            new_reference_units = parse_reference_units(new_doc)
             if not new_duts:
                 raise ValueError("DUT configuration must contain at least one DUT")
             with open(self.config.duts_file, 'rb') as config_file:
@@ -412,6 +416,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
             self.duts = new_duts
             self.calibrations = new_calibrations
             self._maintenance_categories = new_categories
+            self.reference_units = new_reference_units
             self.refresh_calibrations(emit=False)
             self.config_hash = config_hash
             self.active_dut: Dut = None
@@ -532,6 +537,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, ABC):
                 return {"code": 403, "data": str(exc)}
             except Maintenance.StationFaultError as exc:
                 return {"code": 503, "data": str(exc)}
+            except ReferenceUnitError as exc:
+                return {"code": 400, "data": str(exc)}
             return {"code": 200, "data": f"Running DUT {dut} Program {program}"}
 
         elif cmd == 'stop':
