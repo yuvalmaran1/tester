@@ -117,7 +117,11 @@ Wire-up only:
 | `GET /get_available_tests` | Unique test names from the database |
 | `GET /get_available_programs` | Unique program names from the database |
 | `GET /get_available_duts` | Unique DUT names from the database |
-| `GET /query_test_results` | Query test results with filters (used by Tests page) |
+| `GET /query_test_results` | Query test results with filters (raw results; kept for scripts) |
+| `GET /api/analysis` | Yield, statistics per test and findings for a selection (Analysis page) |
+| `GET /api/analysis/options` | DUTs with runs and what can be selected for each |
+| `GET /api/analysis/test` | One test in detail (`suite`, `name`): histogram, readings, groups, results, 2D curves |
+| `GET /api/analysis/report.pdf`, `report.html`, `export.csv` | Report and exports of the same selection, see [Reports](reports.md#test-analysis-report) |
 | `GET /dut_image` | DUT image for the active DUT |
 | `POST /req/` | Programmatic control (run with `serial_number`, stop); operator credentials by HTTP Basic |
 
@@ -134,7 +138,8 @@ Both implement `DatabaseInterface`, which defines:
 - `get_run(id)` → `TestRun` — reconstructs a full run from the database
 - `get_runs()` → JSON string — summary list for the Runs page
 - `get_available_tests/programs/duts()` → `list[str]`
-- `query_test_results(params)` → `list[dict]` — filtered query for the Tests page
+- `query_test_results(params)` → `list[dict]` — filtered query for raw results
+- `load_analysis(query)`, `load_curves(...)`, `analysis_options()` — compact rows for `tester/Analysis.py` (Analysis page and its reports)
 
 The shared `_build_query_filters()` method on `DatabaseInterface` constructs the WHERE clause from a params dict (handles both `?` for SQLite and `%s` for PostgreSQL).
 

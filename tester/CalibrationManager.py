@@ -453,17 +453,13 @@ class CalibrationMixin:
             return {'error': err}, 400
         return {'entry': rec}, 201
 
-    def _maintenance_report_handler(self, args: dict):
-        """Returns (pdf bytes, filename) or (error dict, status)."""
-        if not self._is_authenticated():
-            return {'error': 'Authentication required'}, 401
-        a = self._log_args(args)
-        entries = self.maintenance_log(**a)
+    def _report_station_info(self) -> dict:
+        """Who and what made a report: shared by the maintenance and the analysis report."""
         info = self.environment_info() if hasattr(self, 'environment_info') else {}
         cfg = self.config
         st = self.station_config
         lock_state = getattr(self, 'station_lock_state', None) or {}
-        station_info = {
+        return {
             'station_id': self.station_id,
             'hostname': info.get('hostname', ''),
             'tester': self.name,
@@ -487,6 +483,7 @@ class CalibrationMixin:
             'corporate_classification': getattr(cfg, 'corporate_classification', None) or '',
             'security_classification': getattr(cfg, 'security_classification', None) or '',
             'report_footer': getattr(cfg, 'report_footer', None) or '',
+            'company_name': getattr(cfg, 'company_name', '') or '',
             'company_logo': str(getattr(cfg, 'company_logo', '') or ''),
             'demo_mode': bool(getattr(self, 'demo_mode', False)),
             'lock_status': lock_state.get('status', ''),
@@ -494,6 +491,15 @@ class CalibrationMixin:
             'open_faults': self.open_faults(),
             'software': self.software_snapshot(),
         }
+
+    def _maintenance_report_handler(self, args: dict):
+        """Returns (pdf bytes, filename) or (error dict, status)."""
+        if not self._is_authenticated():
+            return {'error': 'Authentication required'}, 401
+        a = self._log_args(args)
+        entries = self.maintenance_log(**a)
+        cfg = self.config
+        station_info = self._report_station_info()
         pdf = Maintenance.render_pdf(
             entries=entries,
             calibrations=[s.to_dict() for s in self.calibration_status.values()],

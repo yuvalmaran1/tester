@@ -47,6 +47,7 @@ class Dut:
                 setup_cfg = TestConfig.from_dict(setup_d)
                 setup_cfg.attr |= dut.attr
                 dut.setup = setup_test(setup_cfg, assets, '')
+                dut.setup.set_role('setup')
 
             cleanup_name = d.get('cleanup', None)
             if cleanup_name:
@@ -55,6 +56,7 @@ class Dut:
                 cleanup_cfg = TestConfig.from_dict(cleanup_d)
                 cleanup_cfg.attr |= dut.attr
                 dut.cleanup = cleanup_test(cleanup_cfg, assets, '')
+                dut.cleanup.set_role('cleanup')
 
         test_suites = d.get("testsuites", [])
         for t in test_suites:

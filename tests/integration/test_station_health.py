@@ -231,7 +231,7 @@ def test_postgres_health_rollups():
         assert rows == {("instrument_errors", "dmm"): 3, ("disk_free_bytes", ""): 7}
         assert db.list_health_daily("OTHER") == []
         assert db.database_size_bytes() > 0
-        assert db.schema_status()["database"] == 2
+        assert db.schema_status()["database"] == db.SCHEMA_VERSION
     finally:
         db.close()
 

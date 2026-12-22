@@ -442,6 +442,20 @@ class PostgreSQLDatabase(DatabaseInterface):
         finally:
             self._return_connection(conn)
 
+    def _select(self, sql: str, params=()) -> list:
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(sql.replace('%', '%%').replace('?', '%s'), tuple(params))
+                rows = cursor.fetchall()
+            conn.commit()
+            return rows
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            self._return_connection(conn)
+
     def query_test_results(self, query_params: dict) -> list:
         """Query test results with filters."""
         conn = self._get_connection()

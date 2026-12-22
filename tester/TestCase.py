@@ -21,6 +21,12 @@ class TestCase(ABC):
         self.assets = assets
         self.suite = suite
         self.result = self.result_class()(self.config, None, suite=suite)
+        self.set_role('testcase')
+
+    def set_role(self, role: str):
+        """'testcase', 'setup' or 'cleanup': stored with the result, statistics use only test cases."""
+        self.role = role
+        self.result.role = role
             
     def execute(self, run_data: dict):
         self.result.date = datetime.now(tz=None)
@@ -56,7 +62,9 @@ class TestCase(ABC):
         self.result.comment = comment
 
     def __deepcopy__(self, memo):
-        return self.__class__(deepcopy(self.config, memo), self.assets, deepcopy(self.suite, memo))
+        copy = self.__class__(deepcopy(self.config, memo), self.assets, deepcopy(self.suite, memo))
+        copy.set_role(self.role)
+        return copy
 
     @abstractmethod
     def _execute(self, config: TestConfig, assets, run_data: dict) -> any:

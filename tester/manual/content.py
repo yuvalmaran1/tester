@@ -132,7 +132,7 @@ RESULTS = """\
 Every run is saved with the serial number, the operator, the test station, the date, all results and the run log.
 
 - The **Runs** page lists all runs. Filter the columns by device, program, kind (production, calibration, self-test, verification), serial number, operator, station or result. Open a run to view its report, or download it as HTML or PDF. If a run was stopped early, hover over its result to see why.
-- The **Tests** page shows the values of one or more tests across many runs, with a histogram - useful to see trends and how close units are to their limits. You can filter by program, device, station, run kind, result and date.
+- The **Analysis** page shows the yield and the statistics of all tests of a device over many runs, and lists what stands out: a batch or station that differs, a reading that drifts, a test with little margin or one that only passes when repeated. Click a test to see its readings. **PDF report** and **HTML report** at the top save the current view. Findings show where to look; they do not prove a cause.
 
 PDF reports use a portrait A4 layout with all summary, DUT, program, and station traceability metadata on page 1 and suite-grouped detailed test results starting on page 2. Each report shows a **Config Hash**, **Station Hash**, and the software/framework versions that ran the test.
 

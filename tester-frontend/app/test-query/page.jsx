@@ -1,304 +1,279 @@
-"use client";
-import {
-    Backdrop,
-    Box,
-    Chip,
-    CircularProgress,
-    FormControl,
-    InputLabel,
-    MenuItem,
-    OutlinedInput,
-    Paper,
-    Select,
-    Table,
-    TableBody,
-    TableCell,
-    TableContainer,
-    TableHead,
-    TableRow,
-    TextField,
-} from "@mui/material";
+'use client';
+import { CircularProgress } from '@mui/material';
 import axios from 'axios';
-import * as React from "react";
-import ResultPlot from '../components/ResultPlot';
-import TestHistogram from '../components/TestHistogram';
-import RunKindBadge from '../components/RunKindBadge';
+import * as React from 'react';
+import { ChartCard, LimitPosition, Pareto, YieldTrend } from '../components/analysis/charts';
+import { duration, fmt, pct, sig } from '../components/analysis/format';
+import TestDetail from '../components/analysis/TestDetail';
+import { BUTTON, CONTROL, DataTable, Field, Findings, MultiChoice, SeverityMark, Tile, Tiles } from '../components/analysis/ui';
 import { useConnection } from '../contexts/ConnectionContext';
 import { RUN_KINDS, runKindLabel } from '../runKinds';
 
-const RESULT_META = {
-    PASS:    { color: '#10b981', bg: 'rgba(16,185,129,0.12)',  border: 'rgba(16,185,129,0.3)'  },
-    FAIL:    { color: '#ef4444', bg: 'rgba(239,68,68,0.12)',   border: 'rgba(239,68,68,0.3)'   },
-    ERROR:      { color: '#f59e0b', bg: 'rgba(245,158,11,0.12)',  border: 'rgba(245,158,11,0.3)'  },
-    INCOMPLETE: { color: '#f97316', bg: 'rgba(249,115,22,0.12)',  border: 'rgba(249,115,22,0.35)' },
-    SKIPPED:    { color: 'var(--text-muted)', bg: 'rgba(100,116,139,0.1)',  border: 'rgba(100,116,139,0.25)'},
-    ABORTED: { color: '#a78bfa', bg: 'rgba(167,139,250,0.12)', border: 'rgba(167,139,250,0.3)' },
-};
-const DEFAULT_META = { color: '#60a5fa', bg: 'rgba(96,165,250,0.1)', border: 'rgba(96,165,250,0.25)' };
+// The whole view is described by the address, so it can be bookmarked, shared and stepped back through
+const DEFAULTS = { dut: '', period: '90', start: '', end: '', program: [], station: [], kind: [], mode: 'first', group_by: 'station', serial_prefix: '', demo: '', suite: '', name: '' };
 
-const ResultBadge = ({ result }) => {
-    const meta = RESULT_META[result] || DEFAULT_META;
+export const readView = (search) => {
+    const p = new URLSearchParams(search);
+    return Object.fromEntries(Object.entries(DEFAULTS).map(([k, d]) => [k, Array.isArray(d) ? p.getAll(k) : (p.get(k) ?? d)]));
+};
+export const viewParams = (view, { all = false, test = true } = {}) => {
+    const p = new URLSearchParams();
+    Object.entries(view).forEach(([k, v]) => {
+        if (!test && (k === 'suite' || k === 'name')) return;
+        if (Array.isArray(v)) v.forEach((x) => p.append(k, x));
+        else if (v !== '' && (all || v !== DEFAULTS[k])) p.append(k, v);
+    });
+    return p;
+};
+
+const PERIODS = [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['365', 'Last year'], ['all', 'All time'], ['custom', 'Dates…']];
+const GROUPS = [['station', 'Station'], ['program', 'Program'], ['version', 'Tester version'], ['operator', 'Operator'], ['day', 'Day'], ['week', 'Week'], ['month', 'Month']];
+const RANK = { high: 3, medium: 2, info: 1 };
+const errorText = (e) => e.response?.data?.error || (e.response ? `The tester answered with error ${e.response.status}` : 'No answer from the tester');
+
+function TestsTable({ tests, findings, onOpen }) {
+    const [sort, setSort] = React.useState(null);
+    const [search, setSearch] = React.useState('');
+    const worst = React.useMemo(() => {
+        const out = {};
+        findings.forEach((f) => f.tests.forEach(([s, n]) => {
+            const k = `${s}\n${n}`;
+            if (!out[k] || RANK[f.severity] > RANK[out[k]]) out[k] = f.severity;
+        }));
+        return out;
+    }, [findings]);
+    const columns = [
+        { key: 'name', label: 'Test', left: true, sort: (t) => t.name.toLowerCase(), render: (t) => t.name },
+        { key: 'suite', label: 'Suite', left: true, sort: (t) => t.suite.toLowerCase(), render: (t) => <span style={{ color: 'var(--text-secondary)' }}>{t.suite}</span> },
+        { key: 'finding', label: 'Finding', left: true, sort: (t) => RANK[worst[`${t.suite}\n${t.name}`]] || 0,
+            render: (t) => (worst[`${t.suite}\n${t.name}`] ? <SeverityMark severity={worst[`${t.suite}\n${t.name}`]} /> : '') },
+        { key: 'units', label: 'Units', sort: (t) => t.units, render: (t) => t.units },
+        { key: 'fail', label: 'Fail', sort: (t) => t.fail_rate ?? -1, render: (t) => pct(t.fail_rate) },
+        { key: 'mean', label: 'Average', render: (t) => (t.mean == null ? '–' : `${fmt(t.mean, t.stat_decimals)} ${t.unit}`) },
+        { key: 'sd', label: 'Std dev', render: (t) => sig(t.sd) },
+        { key: 'position', label: 'Within limits', left: true, hint: 'Track: the limits. Band: 90 % of the readings. Dot: average.', render: (t) => <LimitPosition t={t} /> },
+        { key: 'ppk', label: 'Ppk', hint: 'Distance from the average to the nearest limit, in units of three standard deviations. 1.33 or more is the usual goal.',
+            sort: (t) => t.ppk, render: (t) => (t.ppk == null ? '–' : t.ppk.toFixed(2)) },
+        { key: 'time', label: 'Time', hint: 'Typical time the test takes', sort: (t) => t.seconds, render: (t) => duration(t.seconds) },
+    ];
+    const rows = tests.filter((t) => `${t.suite} ${t.name}`.toLowerCase().includes(search.trim().toLowerCase()));
+    if (sort) {
+        const value = columns.find((c) => c.key === sort.key).sort;
+        rows.sort((a, b) => {
+            const [x, y] = [value(a), value(b)];
+            if (x == null || y == null) return (x == null) - (y == null);     // tests without the number go last
+            return (x < y ? -1 : x > y ? 1 : 0) * (sort.down ? -1 : 1);
+        });
+    }
+    // First click shows what is worst: highest rates and times, lowest Ppk
+    const onSort = (key) => setSort((s) => (s?.key === key ? { key, down: !s.down } : { key, down: !['name', 'suite', 'ppk'].includes(key) }));
     return (
-        <span className="badge" style={{ backgroundColor: meta.bg, color: meta.color, border: `1px solid ${meta.border}` }}>
-            {result}
-        </span>
+        <section className="card mb-6">
+            <div className="flex items-center justify-between mb-2" style={{ gap: 12, flexWrap: 'wrap' }}>
+                <h2 className="text-base font-semibold">Tests <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>{rows.length}</span></h2>
+                <input type="search" aria-label="Find a test" placeholder="Find a test" value={search} onChange={(e) => setSearch(e.target.value)} style={{ ...CONTROL, width: 220 }} />
+            </div>
+            <DataTable columns={columns} rows={rows} rowKey={(t) => `${t.suite}\n${t.name}`} sort={sort} onSort={onSort}
+                onRow={(t) => onOpen(t.suite, t.name)} rowLabel={(t) => `Show ${t.name}`} />
+        </section>
     );
-};
+}
 
-const formatDuration = (startDate, endDate) => {
-    if (!startDate || !endDate) return '—';
-    try {
-        const ms = new Date(endDate) - new Date(startDate);
-        if (ms < 0) return '—';
-        const h = Math.floor(ms / 3600000);
-        const m = Math.floor((ms % 3600000) / 60000);
-        const s = Math.floor((ms % 60000) / 1000);
-        return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
-    } catch { return '—'; }
-};
+function Overview({ data, onOpen }) {
+    const y = data.yield;
+    const shares = data.yield.groups.filter((g) => g.units);
+    return (
+        <>
+            <Tiles>
+                <Tile label="First-pass yield" value={pct(y.first_pass_yield)}
+                    note={y.units ? `${y.first_pass} of ${y.units} units. 95 % range: ${pct(y.first_pass_ci[0])} to ${pct(y.first_pass_ci[1])}` : 'No finished units'} />
+                <Tile label="Final yield" value={pct(y.final_yield)} note={`${y.retested} units tested again`} />
+                <Tile label="Runs" value={y.runs} note={Object.entries(y.results).map(([k, n]) => `${n} ${k}`).join(', ')} />
+                <Tile label="Typical run time" value={duration(y.median_seconds)} />
+            </Tiles>
+            {data.notes.length > 0 && (
+                <ul className="text-sm mb-6" style={{ color: 'var(--text-secondary)', paddingLeft: 18, listStyle: 'disc' }}>
+                    {data.notes.map((n) => <li key={n}>{n}</li>)}
+                </ul>
+            )}
+            <section className="card mb-6">
+                <h2 className="text-base font-semibold mb-1">Findings <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>{data.findings.length}</span></h2>
+                <Findings findings={data.findings} compared={data.compared} onOpen={onOpen} />
+            </section>
+            {(y.trend.length > 1 || data.pareto.length > 0 || shares.length > 1) && (
+                <section className="card mb-6">
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 380px), 1fr))', gap: '28px 32px' }}>
+                        {y.trend.length > 1 && <ChartCard title={`First-pass yield by ${y.trend_by}`}><YieldTrend trend={y.trend} /></ChartCard>}
+                        {data.pareto.length > 0 && <ChartCard title="Tests that fail in first runs" note="Share of the first runs that failed. A run can fail in several tests."><Pareto items={data.pareto} onOpen={onOpen} /></ChartCard>}
+                        {shares.length > 1 && (
+                            <ChartCard title={`Yield by ${data.group_label}`}>
+                                <DataTable rowKey={(g) => g.group} rows={shares} columns={[
+                                    { key: 'group', label: data.group_label, left: true, render: (g) => g.group },
+                                    { key: 'units', label: 'Units', render: (g) => g.units },
+                                    { key: 'first', label: 'First pass', render: (g) => pct(g.first_pass_yield) },
+                                    { key: 'ci', label: '95 % range', render: (g) => `${pct(g.first_pass_ci[0])} to ${pct(g.first_pass_ci[1])}` },
+                                    { key: 'final', label: 'Final', render: (g) => pct(g.final_yield) },
+                                ]} />
+                            </ChartCard>
+                        )}
+                    </div>
+                </section>
+            )}
+            <TestsTable tests={data.tests} findings={data.findings} onOpen={onOpen} />
+        </>
+    );
+}
 
-export default function TestQueryPage() {
+export default function TestsPage() {
     const { isOnline, operatorName } = useConnection();
-    const [loading, setLoading] = React.useState(false);
-    const [testResults, setTestResults] = React.useState([]);
-    const [availableTests, setAvailableTests] = React.useState([]);
-    const [availablePrograms, setAvailablePrograms] = React.useState([]);
-    const [availableDuts, setAvailableDuts] = React.useState([]);
-    const [availableStations, setAvailableStations] = React.useState([]);
-    const [selectedTests, setSelectedTests] = React.useState([]);
-    const [selectedPrograms, setSelectedPrograms] = React.useState([]);
-    const [selectedDuts, setSelectedDuts] = React.useState([]);
-    const [selectedStations, setSelectedStations] = React.useState([]);
-    const [selectedKinds, setSelectedKinds] = React.useState([]);
-    const [selectedResults, setSelectedResults] = React.useState([]);
-    const [startDate, setStartDate] = React.useState(null);
-    const [endDate, setEndDate] = React.useState(null);
-
-    const getAvailableTests = React.useCallback(() => {
-        if (!isOnline) return;
-        axios.get("/get_available_tests").then(r => setAvailableTests(r.data)).catch(() => {});
-    }, [isOnline]);
-
-    const getAvailablePrograms = React.useCallback(() => {
-        if (!isOnline) return;
-        axios.get("/get_available_programs").then(r => setAvailablePrograms(r.data)).catch(() => {});
-    }, [isOnline]);
-
-    const getAvailableDuts = React.useCallback(() => {
-        if (!isOnline) return;
-        axios.get("/get_available_duts").then(r => setAvailableDuts(r.data)).catch(() => {});
-    }, [isOnline]);
-
-    const getAvailableStations = React.useCallback(() => {
-        if (!isOnline) return;
-        axios.get("/get_available_stations").then(r => setAvailableStations(r.data)).catch(() => {});
-    }, [isOnline]);
-
-    const queryTestResults = React.useCallback(() => {
-        if (!isOnline || selectedTests.length === 0) return;
-        setLoading(true);
-        const params = {
-            test_names: selectedTests.join(',')  || undefined,
-            programs:   selectedPrograms.join(',') || undefined,
-            duts:       selectedDuts.join(',')    || undefined,
-            stations:   selectedStations.join(',') || undefined,
-            kinds:      selectedKinds.join(',')    || undefined,
-            results:    selectedResults.join(',') || undefined,
-            start_date: startDate ? startDate.toISOString().split('T')[0] : undefined,
-            end_date:   endDate   ? endDate.toISOString().split('T')[0]   : undefined,
-        };
-        Object.keys(params).forEach(k => params[k] === undefined && delete params[k]);
-        axios.get("/query_test_results", { params })
-            .then(r => { setTestResults(r.data); setLoading(false); })
-            .catch(() => setLoading(false));
-    }, [selectedTests, selectedPrograms, selectedDuts, selectedStations, selectedKinds, selectedResults, startDate, endDate, isOnline]);
-
-    const clearFilters = () => {
-        setSelectedTests([]); setSelectedPrograms([]); setSelectedDuts([]); setSelectedStations([]);
-        setSelectedKinds([]); setSelectedResults([]); setStartDate(null); setEndDate(null); setTestResults([]);
-    };
+    const [view, setView] = React.useState(null);
+    const [options, setOptions] = React.useState(null);
+    const [data, setData] = React.useState(null);
+    const [detail, setDetail] = React.useState(null);
+    const [error, setError] = React.useState('');
+    const [busy, setBusy] = React.useState(false);
+    const [more, setMore] = React.useState(false);
+    const top = React.useRef(null);
 
     React.useEffect(() => {
-        if (isOnline) { getAvailableTests(); getAvailablePrograms(); getAvailableDuts(); getAvailableStations(); }
-    }, [isOnline, operatorName, getAvailableTests, getAvailablePrograms, getAvailableDuts, getAvailableStations]);
+        const read = () => setView(readView(window.location.search));
+        read();
+        window.addEventListener('popstate', read);
+        return () => window.removeEventListener('popstate', read);
+    }, []);
 
-    React.useEffect(() => { setTestResults([]); },
-        [operatorName, selectedTests, selectedPrograms, selectedDuts, selectedStations, selectedKinds, selectedResults, startDate, endDate]);
+    const change = React.useCallback((patch, step = false) => setView((v) => {
+        const next = { ...v, ...patch };
+        const qs = viewParams(next).toString();
+        window.history[step ? 'pushState' : 'replaceState'](null, '', window.location.pathname + (qs ? `?${qs}` : ''));
+        return next;
+    }), []);
 
-    const MultiSelect = ({ label, value, onChange, options, labelOf = (o) => o }) => (
-        <FormControl fullWidth size="small">
-            <InputLabel>{label}</InputLabel>
-            <Select
-                multiple
-                value={value}
-                onChange={(e) => onChange(e.target.value)}
-                input={<OutlinedInput label={label} />}
-                renderValue={(selected) => (
-                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-                        {selected.map(v => (
-                            <Chip key={v} label={labelOf(v)} size="small"
-                                sx={{ backgroundColor: 'rgba(99,102,241,0.15)', color: '#818cf8',
-                                      border: '1px solid rgba(99,102,241,0.3)', borderRadius: '4px',
-                                      fontSize: '0.7rem', fontWeight: 600 }} />
-                        ))}
-                    </Box>
-                )}
-            >
-                {options.map(o => <MenuItem key={o} value={o}>{labelOf(o)}</MenuItem>)}
-            </Select>
-        </FormControl>
-    );
+    // `operatorName` in the effects below: load again after a login, forget everything after a logout
+    React.useEffect(() => {
+        if (!isOnline) return;
+        axios.get('/api/analysis/options').then((r) => setOptions(r.data.duts)).catch(() => setOptions(null));
+    }, [isOnline, operatorName]);
+
+    const dut = view?.dut || options?.[0]?.dut || '';
+    const waiting = !view || !options || (view.period === 'custom' && !view.start && !view.end);
+    const query = React.useMemo(() => {
+        if (!view) return '';
+        const q = viewParams({ ...view, dut }, { all: true, test: false });
+        if (view.period === 'custom') q.delete('period');
+        else { q.delete('start'); q.delete('end'); }
+        return q.toString();
+    }, [view, dut]);
+
+    React.useEffect(() => {
+        if (options === null) { setData(null); setDetail(null); return undefined; }
+        if (waiting || !dut) return undefined;
+        const abort = new AbortController();
+        const timer = setTimeout(() => {        // typing a number should not start an analysis per digit
+            setBusy(true);
+            axios.get(`/api/analysis?${query}`, { signal: abort.signal })
+                .then((r) => { setData(r.data); setError(''); setBusy(false); })
+                .catch((e) => { if (!abort.signal.aborted) { setData(null); setError(errorText(e)); setBusy(false); } });
+        }, 250);
+        return () => { clearTimeout(timer); abort.abort(); };
+    }, [query, waiting, dut, options]);
+
+    const name = view?.name || '';
+    const suite = view?.suite || '';
+    React.useEffect(() => {
+        if (!name || waiting || !dut) { setDetail(null); return undefined; }
+        const abort = new AbortController();
+        const q = new URLSearchParams(query);
+        q.set('suite', suite);
+        q.set('name', name);
+        axios.get(`/api/analysis/test?${q}`, { signal: abort.signal })
+            .then((r) => { setDetail(r.data); setError(''); })
+            .catch((e) => { if (!abort.signal.aborted) { setDetail(null); setError(errorText(e)); } });
+        return () => abort.abort();
+    }, [name, suite, query, waiting, dut]);
+
+    const open = (s, n, dimension) => {
+        // Opened from a finding about batches: show the batches
+        change({ suite: s, name: n, ...(dimension ? { group_by: dimension } : {}) }, true);
+        top.current?.scrollIntoView?.();
+    };
+
+    if (!view) return null;
+    const current = options?.find((d) => d.dut === dut);
+    const groups = [...GROUPS, ...(Number(view.serial_prefix) > 0 ? [['serial', 'Serial number prefix']] : []),
+        ...(current?.metadata || []).map((k) => [`meta:${k}`, k])];
+    if (!groups.some(([k]) => k === view.group_by)) groups.push([view.group_by, view.group_by.replace(/^meta:/, '')]);
+    const file = new URLSearchParams(query);
+    if (name) { file.set('suite', suite); file.set('name', name); }
+    const shown = detail && detail.stats.name === name && detail.stats.suite === suite ? detail : null;
+    const extra = view.kind.length > 0 || view.mode !== 'first' || view.demo !== '' || view.serial_prefix !== '';
 
     return (
-        <main className="animate-fade-in p-6">
-            <Backdrop open={loading} sx={{ color: '#fff', zIndex: 9999, backdropFilter: 'blur(4px)', backgroundColor: 'var(--overlay)' }}>
-                <CircularProgress sx={{ color: '#6366f1' }} />
-            </Backdrop>
-
-            {/* Header */}
-            <div className="mb-6">
-                <h1 className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>Tests</h1>
-                <p className="text-sm mt-0.5" style={{ color: 'var(--text-muted)' }}>Compare results across runs</p>
-            </div>
-
-            {/* Filters */}
-            <div className="card mb-6">
-                <h2 className="text-sm font-semibold mb-4" style={{ color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-                    Filters
-                </h2>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-                    <MultiSelect label="Test Names"         value={selectedTests}    onChange={setSelectedTests}    options={availableTests}    />
-                    <MultiSelect label="Programs"           value={selectedPrograms} onChange={setSelectedPrograms} options={availablePrograms} />
-                    <MultiSelect label="Devices Under Test" value={selectedDuts}     onChange={setSelectedDuts}     options={availableDuts}     />
-                    <MultiSelect label="Stations"           value={selectedStations} onChange={setSelectedStations} options={availableStations} />
-                    <MultiSelect label="Run Kinds"          value={selectedKinds}    onChange={setSelectedKinds}    options={RUN_KINDS} labelOf={runKindLabel} />
-                    <MultiSelect
-                        label="Results" value={selectedResults} onChange={setSelectedResults}
-                        options={['PASS','INCOMPLETE','FAIL','ERROR','SKIPPED','ABORTED']}
-                    />
-                    <TextField
-                        label="Start Date" type="date" size="small" fullWidth
-                        value={startDate ? startDate.toISOString().split('T')[0] : ''}
-                        onChange={(e) => setStartDate(e.target.value ? new Date(e.target.value) : null)}
-                        InputLabelProps={{ shrink: true }}
-                    />
-                    <TextField
-                        label="End Date" type="date" size="small" fullWidth
-                        value={endDate ? endDate.toISOString().split('T')[0] : ''}
-                        onChange={(e) => setEndDate(e.target.value ? new Date(e.target.value) : null)}
-                        InputLabelProps={{ shrink: true }}
-                    />
+        <main ref={top} className="animate-fade-in p-6" style={{ maxWidth: 1500 }}>
+            <div className="flex items-start justify-between mb-4" style={{ gap: 12, flexWrap: 'wrap' }}>
+                <div style={{ minWidth: 0 }}>
+                    {name && <button type="button" onClick={() => change({ suite: '', name: '' }, true)} className="text-sm" style={{ color: 'var(--accent)', fontWeight: 600, cursor: 'pointer', padding: '4px 0' }}>← All tests</button>}
+                    <h1 className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>{name || 'Analysis'}</h1>
+                    <p className="text-sm" style={{ color: 'var(--text-muted)' }}>{name ? suite : 'Yield, statistics and findings across runs'}</p>
                 </div>
-                <div className="flex justify-center gap-3">
-                    <button
-                        onClick={queryTestResults}
-                        disabled={loading || selectedTests.length === 0}
-                        className="px-6 py-2 rounded-lg text-sm font-semibold transition-all disabled:opacity-40"
-                        style={{ background: 'linear-gradient(135deg,#6366f1,#4338ca)', color: '#fff' }}
-                    >
-                        {loading ? 'Querying…' : 'Query Results'}
-                    </button>
-                    <button
-                        onClick={clearFilters}
-                        disabled={loading}
-                        className="px-4 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-40"
-                        style={{ backgroundColor: 'var(--surface-hover)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
-                    >
-                        Clear
-                    </button>
-                </div>
-            </div>
-
-            {/* Histograms */}
-            {testResults.length > 0 && selectedTests.length > 0 && (() => {
-                const byTest = testResults.reduce((acc, r) => {
-                    const n = r.Name;
-                    if (!acc[n]) acc[n] = [];
-                    acc[n].push(r);
-                    return acc;
-                }, {});
-                return Object.entries(byTest).map(([testName, results]) => {
-                    const type = results[0]?.ResultType?.toLowerCase();
-                    if (['numeric','bool','string','passfail'].includes(type)) {
-                        return <TestHistogram key={testName} testResults={results} testType={type} testName={testName} />;
-                    }
-                    return null;
-                }).filter(Boolean);
-            })()}
-
-            {/* Results table */}
-            {testResults.length > 0 && (
-                <div className="card">
-                    <div className="flex items-center justify-between mb-4">
-                        <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-                            {selectedTests.length > 0 ? selectedTests.join(', ') : 'All Tests'}
-                        </h2>
-                        <span className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>
-                            {testResults.length} result{testResults.length !== 1 ? 's' : ''}
-                        </span>
+                {data && data.yield.runs > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                        <a style={BUTTON} href={`/api/analysis/report.pdf?${file}`} target="_blank" rel="noreferrer">PDF report</a>
+                        <a style={BUTTON} href={`/api/analysis/report.html?${file}`} target="_blank" rel="noreferrer">HTML report</a>
+                        {!name && <a style={BUTTON} href={`/api/analysis/export.csv?${file}`}>Statistics (CSV)</a>}
+                        <a style={BUTTON} href={`/api/analysis/export.csv?${file}&what=results`}>All results (CSV)</a>
                     </div>
-                    <TableContainer component={Paper} sx={{ borderRadius: '8px', border: '1px solid var(--border)' }}>
-                        <Table stickyHeader size="small">
-                            <TableHead>
-                                <TableRow>
-                                    <TableCell sx={{ width: 60 }}>Run</TableCell>
-                                    <TableCell>Program</TableCell>
-                                    <TableCell>Kind</TableCell>
-                                    <TableCell>DUT</TableCell>
-                                    <TableCell>Station</TableCell>
-                                    <TableCell>Suite</TableCell>
-                                    <TableCell>Test Name</TableCell>
-                                    <TableCell align="center" sx={{ width: 96 }}>Result</TableCell>
-                                    <TableCell align="center" sx={{ width: 120 }}>Value</TableCell>
-                                    <TableCell>Unit</TableCell>
-                                    <TableCell>Time</TableCell>
-                                </TableRow>
-                            </TableHead>
-                            <TableBody>
-                                {testResults.map((r, i) => {
-                                    const hasPlot = r.PlotData?.points?.length > 0;
-                                    return (
-                                        <React.Fragment key={i}>
-                                            <TableRow sx={{ '&:hover': { backgroundColor: 'rgba(99,102,241,0.05)' }, '& td': { borderBottom: '1px solid rgba(45,55,72,0.5)' } }}>
-                                                <TableCell sx={{ fontFamily: 'monospace', fontWeight: 700, color: '#818cf8', fontSize: '0.8rem' }}>
-                                                    #{r.run_id || '—'}
-                                                </TableCell>
-                                                <TableCell sx={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{r.Program || '—'}</TableCell>
-                                                <TableCell><RunKindBadge kind={r.Kind} /></TableCell>
-                                                <TableCell sx={{ fontSize: '0.85rem', fontWeight: 500 }}>{r.DUT || '—'}</TableCell>
-                                                <TableCell sx={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{r.Station || '—'}</TableCell>
-                                                <TableCell sx={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{r.Suite || '—'}</TableCell>
-                                                <TableCell sx={{ fontWeight: 600 }}>{r.Name || '—'}</TableCell>
-                                                <TableCell align="center"><ResultBadge result={r.Result} /></TableCell>
-                                                <TableCell align="center" sx={{ fontFamily: 'monospace', fontSize: '0.85rem', fontWeight: 700, color: (RESULT_META[r.Result] || DEFAULT_META).color }}>
-                                                    {r.Value || '—'}
-                                                </TableCell>
-                                                <TableCell sx={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{r.Unit || '—'}</TableCell>
-                                                <TableCell sx={{ fontFamily: 'monospace', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                                                    {r.Time ? new Date(r.Time).toLocaleString() : '—'}
-                                                </TableCell>
-                                            </TableRow>
-                                            {hasPlot && <ResultPlot show plotData={r.PlotData} />}
-                                        </React.Fragment>
-                                    );
-                                })}
-                            </TableBody>
-                        </Table>
-                    </TableContainer>
-                </div>
-            )}
+                )}
+            </div>
 
-            {/* Empty states */}
-            {selectedTests.length === 0 && (
-                <div className="flex flex-col items-center justify-center py-16 space-y-2">
-                    <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>Select at least one test to query results</p>
+            <section className="card mb-6" aria-label="Selection">
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px 14px', alignItems: 'flex-end' }}>
+                    <Field label="Device"><select style={CONTROL} value={dut} onChange={(e) => change({ dut: e.target.value, program: [], station: [], suite: '', name: '', group_by: view.group_by.startsWith('meta:') ? 'station' : view.group_by })}>
+                        {!options?.length && <option value="">No runs yet</option>}
+                        {(options || []).map((d) => <option key={d.dut} value={d.dut}>{d.dut}</option>)}
+                    </select></Field>
+                    <Field label="Period"><select style={CONTROL} value={view.period} onChange={(e) => change({ period: e.target.value })}>{PERIODS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+                    {view.period === 'custom' && <>
+                        <Field label="From"><input type="date" style={CONTROL} value={view.start} max={view.end || undefined} onChange={(e) => change({ start: e.target.value })} /></Field>
+                        <Field label="To"><input type="date" style={CONTROL} value={view.end} min={view.start || undefined} onChange={(e) => change({ end: e.target.value })} /></Field>
+                    </>}
+                    <MultiChoice label="Programs" options={current?.programs || []} value={view.program} onChange={(v) => change({ program: v })} />
+                    <MultiChoice label="Stations" options={current?.stations || []} value={view.station} onChange={(v) => change({ station: v })} />
+                    <Field label="Compare by"><select style={CONTROL} value={view.group_by} onChange={(e) => change({ group_by: e.target.value })}>{groups.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+                    <button type="button" style={BUTTON} aria-expanded={more || extra} onClick={() => setMore(!more)} disabled={extra}>More options</button>
                 </div>
-            )}
-            {selectedTests.length > 0 && testResults.length === 0 && !loading && (
-                <div className="flex flex-col items-center justify-center py-16 space-y-2">
-                    <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>No results match the selected filters</p>
-                </div>
-            )}
+                {(more || extra) && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px 14px', alignItems: 'flex-end', marginTop: 14 }}>
+                        <Field label="Batch: first characters of serial"><input type="number" min="0" max="64" placeholder="Not used" style={CONTROL} value={view.serial_prefix}
+                            onChange={(e) => {
+                                const n = Math.min(64, Math.max(0, Math.floor(Number(e.target.value))));
+                                change({ serial_prefix: n ? String(n) : '', group_by: n ? 'serial' : (view.group_by === 'serial' ? 'station' : view.group_by) });
+                            }} /></Field>
+                        <Field label="Count"><select style={CONTROL} value={view.mode} onChange={(e) => change({ mode: e.target.value })}>
+                            <option value="first">First result of each unit</option><option value="all">All results, with retests</option>
+                        </select></Field>
+                        <MultiChoice label="Run kinds" all="Production" options={RUN_KINDS} labelOf={runKindLabel} value={view.kind} onChange={(v) => change({ kind: v })} />
+                        {(current?.demo_runs > 0 || view.demo) && (
+                            <label className="text-sm" style={{ display: 'flex', gap: 6, alignItems: 'center', minHeight: 38, color: 'var(--text-secondary)' }}>
+                                <input type="checkbox" checked={view.demo === '1'} onChange={(e) => change({ demo: e.target.checked ? '1' : '' })} /> Include demo runs ({current?.demo_runs || 0})
+                            </label>
+                        )}
+                    </div>
+                )}
+            </section>
+
+            {error && <p role="alert" className="card mb-6 text-sm" style={{ color: 'var(--fail)' }}>{error}</p>}
+            {options?.length === 0 && <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>No finished runs yet. The analysis appears here after the first run.</p>}
+            {busy && !data && <div className="flex justify-center py-16"><CircularProgress size={32} sx={{ color: 'var(--accent)' }} aria-label="Calculating" /></div>}
+            <div style={{ opacity: busy ? 0.55 : 1, transition: 'opacity 0.15s' }} aria-busy={busy}>
+                {!name && data && (data.yield.runs === 0 ? (
+                    <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                        No runs match this selection.{current?.demo_runs > 0 && !view.demo && ` ${current.demo_runs} demo runs are left out; include them under More options.`}
+                        {current && ` The last run of ${dut} was on ${current.last.slice(0, 10)}.`}
+                    </p>
+                ) : <Overview data={data} onOpen={open} />)}
+                {name && shown && <TestDetail key={`${suite}\n${name}`} detail={shown} findings={(data?.findings || []).filter((f) => f.tests.some(([s, n]) => s === suite && n === name))} />}
+            </div>
         </main>
     );
 }

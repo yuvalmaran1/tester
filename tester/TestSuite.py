@@ -39,6 +39,7 @@ class TestSuite:
             setup_cfg = TestConfig.from_dict(setup_d)
             setup_cfg.attr = s.attr | setup_cfg.attr
             s.setup = setup_test(setup_cfg, assets, s.name)
+            s.setup.set_role('setup')
 
         cleanup_name = d.get('cleanup', None)
         if cleanup_name:
@@ -47,6 +48,7 @@ class TestSuite:
             cleanup_cfg = TestConfig.from_dict(cleanup_d)
             cleanup_cfg.attr = s.attr | cleanup_cfg.attr
             s.cleanup = cleanup_test(cleanup_cfg, assets, s.name)
+            s.cleanup.set_role('cleanup')
 
         for tc_d in d.get('testcases', []):
             tc_mod = import_module(tc_d.get('module',d.get('module')))

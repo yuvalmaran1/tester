@@ -145,7 +145,7 @@ Every station also supports a built-in `ui_theme` setting. Use `"light"` or `"da
 
 Operators can switch modes at any time using the theme button in the sidebar. The station setting is reapplied when the UI is reloaded.
 
-Every station also has a built-in `station_id` setting: a unique name for the station (e.g. `"LAB-01"`) that is stored with every run, shown in reports and the Runs list, and offered as a filter on the Runs and Tests pages. When left blank, the computer's hostname is used. Set it explicitly when several stations write to the same PostgreSQL database, so their runs can be told apart even if a PC is replaced or renamed.
+Every station also has a built-in `station_id` setting: a unique name for the station (e.g. `"LAB-01"`) that is stored with every run, shown in reports and the Runs list, and offered as a filter on the Runs and Analysis pages. When left blank, the computer's hostname is used. Set it explicitly when several stations write to the same PostgreSQL database, so their runs can be told apart even if a PC is replaced or renamed.
 
 The validated config object is passed to `_init()` and its fields are accessed by name:
 
@@ -422,7 +422,7 @@ Admin-only programs are hidden from the program list for other operators and can
 
 ### Program kind (maintenance programs)
 
-Every program has a `kind` that says what it is for. It is stored on each run as `run_kind`, shown on the Runs and Tests pages (with a filter) and in the run report, and synced upstream unchanged:
+Every program has a `kind` that says what it is for. It is stored on each run as `run_kind`, shown on the Runs and Analysis pages (with a filter) and in the run report, and synced upstream unchanged:
 
 | `kind` | Use |
 |---|---|
