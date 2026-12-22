@@ -36,6 +36,16 @@ class SupplyVoltageTest(NumericTestCase):
 
 The UI and report show Min, Value, Max columns with the unit.
 
+### Display precision (`decimals`)
+
+By default the value is shown as measured (e.g. `3.3025847193`; the PDF report uses 6 significant digits). Set `decimals` to show a fixed number of digits after the decimal point for the value and the limits — on the dashboard, in the HTML and PDF reports and on the Tests page:
+
+```json
+{ "tolerance": { "min": 3.2, "max": 3.4 }, "unit": "V", "decimals": 4 }
+```
+
+shows `3.2000 / 3.3026 / 3.4000`. It is display only: the full value is stored and compared with the limits (a value of 3.40004 still fails a max of 3.4 although it is shown as `3.4000`), and the Tests page histogram uses the full values. A suite's `decimals` is the default for its test cases. The setting is stored with each result, so later reports show it the same way. Rounding the value in `_execute()` instead changes what is stored and evaluated.
+
 ---
 
 ## String
@@ -145,6 +155,8 @@ class FrequencyResponseTest(Numeric2dTestCase):
 ```
 
 The `unit` field labels the Y axis; `x_unit` labels the X axis. Both appear in the report plot.
+
+`decimals` sets the digits after the decimal point on the Y axis and in the hover values, and `x_decimals` those of the X axis (dashboard plot, HTML and PDF reports). As for numeric results they are display only, and a suite's values are the defaults for its test cases. Without them the dashboard plot shows 2 decimals on the X axis and 3 in hover values.
 
 ---
 

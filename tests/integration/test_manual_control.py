@@ -20,6 +20,7 @@ from tester import (
     manual_reading,
 )
 from tester.Operator import hash_password
+from tests.conftest import login_client
 from conftest import DUTS_STANDARD
 
 
@@ -254,7 +255,7 @@ def test_admin_only_default_access_control(tmp_path):
 
     # Log in as regular operator -> sees only admin_only=False control
     tester.db.add_operator("op1", "Operator One", hash_password("secret"), "operator")
-    tester._login_handler({"username": "op1", "password": "secret"})
+    login_client(client, "op1", "secret")
 
     resp = client.get("/api/controls")
     assert resp.status_code == 200
@@ -263,7 +264,7 @@ def test_admin_only_default_access_control(tmp_path):
     assert client.post("/api/controls/fixture-led/actions/blink", json={}).status_code == 200
 
     # Log in as admin -> sees all controls
-    tester._login_handler({"username": "admin", "password": "admin"})
+    login_client(client)
     resp = client.get("/api/controls")
     assert [c["id"] for c in resp.get_json()["controls"]] == ["fake-psu", "fixture-led"]
     assert client.get("/api/controls/fake-psu").status_code == 200
@@ -330,7 +331,7 @@ def test_dialog_grants_manual_controls_during_run_including_non_admin(tmp_path):
     client = tester.interface.app.test_client()
 
     tester.db.add_operator("op1", "Operator One", hash_password("secret"), "operator")
-    tester._login_handler({"username": "op1", "password": "secret"})
+    login_client(client, "op1", "secret")
 
     # Outside a dialog, regular operator cannot access admin-only fake-psu
     assert client.get("/api/controls/fake-psu").status_code == 403

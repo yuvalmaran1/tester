@@ -29,7 +29,7 @@ const TestHistogram = ({ testResults, testType, testName }) => {
 
     if (testType === 'numeric') {
         // For numeric data, create bins and calculate statistics
-        const numericValues = validResults.map(result => parseFloat(result.Value)).filter(val => !isNaN(val));
+        const numericValues = validResults.map(result => (typeof result.RawValue === 'number' ? result.RawValue : parseFloat(result.Value))).filter(val => !isNaN(val));
 
         if (numericValues.length === 0) {
             return (

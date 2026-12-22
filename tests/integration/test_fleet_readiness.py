@@ -148,6 +148,11 @@ class _LedgerlessAdapter(_PostgresUpstreamAdapter):
     def _record_ledger(self, station_id, entity_type, source_id, upstream_id):
         self.ledger[(station_id, entity_type, int(source_id))] = upstream_id
 
+    def synced_run_keys(self, station_id):
+        with sqlite3.connect(self._db.db_file) as con:
+            runs = {r[0]: (r[1] or '', r[2] or '') for r in con.execute("SELECT run_id, run_uuid, start_date FROM runs")}
+        return {src: runs.get(up) for (st, kind, src), up in self.ledger.items() if st == station_id and kind == "run"}
+
 
 def test_push_links_a_run_already_upstream_by_uuid(headless_tester, tmp_path):
     run = headless_tester.db.get_run(_run(headless_tester).run_id)

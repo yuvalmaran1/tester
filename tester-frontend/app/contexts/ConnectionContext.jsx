@@ -15,6 +15,20 @@ export const useConnection = () => {
 export const ConnectionProvider = ({ children }) => {
     const [connected, setConnected] = useState(false);
     const [connecting, setConnecting] = useState(true);
+    // Username logged in on this browser; null: nobody. Pages load their data again when it changes,
+    // because the backend answers 401 to a browser that is not logged in.
+    const [operatorName, setOperatorName] = useState(null);
+
+    useEffect(() => {
+        const onTester = (data) => setOperatorName(data?.operator?.username ?? null);
+        const onState = (data) => onTester(data?.tester);
+        socket.on('tester', onTester);
+        socket.on('state', onState);
+        return () => {
+            socket.off('tester', onTester);
+            socket.off('state', onState);
+        };
+    }, []);
 
     useEffect(() => {
         // Check initial connection state
@@ -82,7 +96,8 @@ export const ConnectionProvider = ({ children }) => {
     const value = {
         connected,
         connecting,
-        isOnline: connected && !connecting
+        isOnline: connected && !connecting,
+        operatorName,
     };
 
     return (

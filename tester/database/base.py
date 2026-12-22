@@ -30,7 +30,7 @@ class DatabaseInterface(ABC):
     #: Version of the database schema this framework writes, stored in the
     #: ``schema_version`` table. Bump it whenever a table, column or index is added
     #: or changed, and describe the change in doc/DATABASE_SETUP.md ("Schema reference").
-    SCHEMA_VERSION = 2
+    SCHEMA_VERSION = 3
     SCHEMA_VERSION_TABLE = 'schema_version'
     #: Indexes created on start-up (``CREATE INDEX IF NOT EXISTS``) in both backends.
     INDEXES = (
@@ -77,6 +77,29 @@ class DatabaseInterface(ABC):
     def find_run_by_uuid(self, run_uuid: str) -> int | None:
         """``run_id`` of the run with this ``run_uuid``, or None."""
         return None
+
+    #: ``runs.abort_reason`` of a run whose process ended before the run did.
+    INTERRUPTED_REASON = 'Interrupted: the tester stopped during the run (power loss, crash or forced exit)'
+
+    @staticmethod
+    def _interrupted_end(start_date, last_result_date, started_at) -> tuple[str, str]:
+        """(end_date, ended_at) for an interrupted run: its last stored result, else its start."""
+        end = last_result_date or start_date
+        dt = TestRun.parse_db_date(end)
+        if dt is None:
+            dt = TestRun.parse_db_date(start_date)
+            end = start_date
+        return str(end), (TestRun.iso_local(dt) if started_at and dt else '')
+
+    def finalize_interrupted_runs(self, station_id: str) -> list:
+        """Close this station's runs that never ended (ABORTED, with a reason); returns their ids."""
+        return []
+
+    def count_results(self, run_id: int) -> int:
+        raise NotImplementedError
+
+    def delete_results(self, run_id: int) -> None:
+        raise NotImplementedError
 
     # Station health daily rollups (table ``health_daily``); see tester/StationHealth.py
     def health_add(self, station_id: str, day: str, metric: str, item: str, delta: float = 1) -> None:

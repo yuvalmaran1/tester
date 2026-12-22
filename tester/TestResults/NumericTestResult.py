@@ -1,6 +1,6 @@
 from abc import ABC, ABCMeta
 from ..TestCase import TestCase
-from ..TestConfig import TestConfig
+from ..TestConfig import TestConfig, format_number
 from ..TestResult import TestResult
 from numbers import Number
 
@@ -27,13 +27,13 @@ class NumericTestResult(TestResult):
         return ret
     
     def _min_str(self) -> str:
-        return str(self.tolerance.get('min', ''))
-    
+        return str(format_number(self.tolerance.get('min', ''), self.decimals))
+
     def _value_str(self) -> str:
-        return str(self.value)
+        return str(format_number(self.value, self.decimals))
 
     def _max_str(self) -> str:
-        return str(self.tolerance.get('max', ''))
+        return str(format_number(self.tolerance.get('max', ''), self.decimals))
     
     @classmethod
     def value_from_str(cls, val: str):

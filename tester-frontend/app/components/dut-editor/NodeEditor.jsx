@@ -236,7 +236,7 @@ function RangeBar({ lo, hi, unit }) {
     );
 }
 
-function LimitsEditor({ tc, type, edit }) {
+function LimitsEditor({ tc, type, edit, suite }) {
     const tol = tc.tolerance || {};
     const setTol = (key, v) => edit((o) => {
         const t = { ...(o.tolerance || {}) };
@@ -248,10 +248,11 @@ function LimitsEditor({ tc, type, edit }) {
     if (type === 'numeric') {
         return (
             <>
-                <Grid cols={3}>
+                <Grid cols={4}>
                     <Field label="Min"><NumberInput value={tol.min} label="Min" onCommit={(v) => setTol('min', v)} /></Field>
                     <Field label="Max"><NumberInput value={tol.max} label="Max" onCommit={(v) => setTol('max', v)} /></Field>
                     {unitField}
+                    <DecimalsField obj={tc} edit={edit} inherited={suite?.decimals} />
                 </Grid>
                 <RangeBar lo={tol.min} hi={tol.max} unit={tc.unit} />
             </>
@@ -267,6 +268,8 @@ function LimitsEditor({ tc, type, edit }) {
                     <Field label="Max"><TextInput mono value={tol.max} label="Max" parse={parseNumberOrJson} invalidHint="Number or JSON" onCommit={(v) => setTol('max', v)} /></Field>
                     {unitField}
                     <Field label="X unit"><TextInput value={tc.x_unit} label="X unit" onCommit={(v) => edit((o) => setOpt(o, 'x_unit', v))} /></Field>
+                    <DecimalsField obj={tc} edit={edit} label="Y decimals" inherited={suite?.decimals} />
+                    <DecimalsField obj={tc} edit={edit} k="x_decimals" label="X decimals" inherited={suite?.x_decimals} hint="Digits after the point on the X axis" />
                 </Grid>
                 <RangeBar lo={tol.min} hi={tol.max} unit={tc.unit} />
             </>
@@ -320,6 +323,15 @@ const RetryFields = ({ obj, edit, hint, placeholder }) => (
             <NumberInput value={obj.retry_delay} label="Retry delay" placeholder={placeholder ?? '0'} onCommit={(v) => edit((o) => setOpt(o, 'retry_delay', v, placeholder ? undefined : 0))} />
         </Field>
     </>
+);
+
+/** Display precision (`decimals` / `x_decimals`): digits after the decimal point. Display only. */
+const DecimalsField = ({ obj, edit, k = 'decimals', label = 'Decimals', inherited, hint }) => (
+    <Field label={label} hint={hint ?? 'Digits after the point when shown; the full value is stored and evaluated'}>
+        <NumberInput integer value={obj[k]} label={label}
+            placeholder={inherited != null ? `${inherited} (suite)` : 'as measured'}
+            onCommit={(v) => edit((o) => setOpt(o, k, v == null ? undefined : Math.min(Number(v), 12)))} />
+    </Field>
 );
 
 const CAL_KIND_LABEL = { calibration: 'Calibration', self_test: 'Self-test', verification: 'Verification' };
@@ -717,6 +729,8 @@ function SuiteEditor({ node, model, catalog, edit, onSelect }) {
                         <TextInput value={s.name} label="Name" onCommit={(v) => edit((o, m, ix) => renameSuite(ix, o[ID], v ?? ''))} />
                     </Field>
                     <RetryFields obj={s} edit={edit} hint="Extra attempts of the whole suite after FAIL/ERROR" />
+                    <DecimalsField obj={s} edit={edit} label="Decimals (default)" hint="Default display precision of the suite's numeric tests (Y for 2D)" />
+                    <DecimalsField obj={s} edit={edit} k="x_decimals" label="X decimals (default)" hint="Default X-axis precision of the suite's 2D tests" />
                     <RequiresField obj={s} edit={edit} model={model} what="suite (when any of its tests is selected)" />
                 </Grid>
             </Card>
@@ -779,7 +793,7 @@ function TestCaseEditor({ node, model, catalog, edit, onSelect }) {
                     </div>
                 </Grid>
             </Card>
-            <Card title="Limits"><LimitsEditor tc={t} type={type} edit={edit} /></Card>
+            <Card title="Limits"><LimitsEditor tc={t} type={type} edit={edit} suite={suite} /></Card>
             <Card title="Behaviour">
                 <div style={{ display: 'flex', gap: '1.25rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
                     <Check checked={t.abortonfailure} onChange={(v) => edit((o) => setOpt(o, 'abortonfailure', v, false))}>Abort run on failure</Check>

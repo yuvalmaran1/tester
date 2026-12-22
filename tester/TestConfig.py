@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 
 
@@ -22,6 +24,28 @@ def parse_retry(value) -> int:
         raise ValueError(f"retry must be a non-negative integer, got {value!r}")
     return value
 
+
+MAX_DECIMALS = 12
+
+
+def parse_decimals(value, key: str = 'decimals'):
+    """Validate a display precision setting (digits after the decimal point); None = not set."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_DECIMALS:
+        raise ValueError(f"{key} must be a whole number from 0 to {MAX_DECIMALS}, got {value!r}")
+    return value
+
+
+def format_number(value, decimals):
+    """*value* with *decimals* digits after the point; unchanged when not a number or not set."""
+    if decimals is None or isinstance(value, bool):
+        return value
+    try:
+        return f"{float(value):.{decimals}f}"
+    except (TypeError, ValueError):
+        return value
+
 @dataclass
 class TestConfig:
     attr: dict
@@ -35,6 +59,8 @@ class TestConfig:
     retry: int = field(default=0)          # extra attempts after FAIL/ERROR
     retry_delay: float = field(default=0.0)  # seconds between attempts
     requires: list = field(default_factory=list)  # calibration ids this test needs (duts.json `calibrations`)
+    decimals: int | None = None            # display only: digits after the point for values and limits (Y for 2D)
+    x_decimals: int | None = None          # display only: digits after the point for the X axis of 2D results
 
     @staticmethod
     def from_dict(d):
@@ -50,4 +76,6 @@ class TestConfig:
         tc.retry_delay = float(d.get("retry_delay", tc.retry_delay))
         tc.attr = d.get("attr", tc.attr)
         tc.requires = _parse_requires(d.get("requires"), f"test '{tc.name}'")
+        tc.decimals = parse_decimals(d.get("decimals"))
+        tc.x_decimals = parse_decimals(d.get("x_decimals"), 'x_decimals')
         return tc

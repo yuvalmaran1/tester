@@ -203,6 +203,8 @@ The SHA-256 of `station.json` is stored with every run (`runs.station_config_has
 
 Each run also records the **station ID**, the computer's **hostname**, the **framework**, **Python** and **OS** versions (shown in the report's *Test Station* section), any **run metadata** (see [Run Metadata](utilities.md#run-metadata)), and — when the run stopped early — the **stop reason** and the operator who pressed Stop.
 
+If the tester stops during a run (power loss, crash, forced exit), the next start closes that run as **ABORTED**, with the stop reason *Interrupted: the tester stopped during the run*. The results stored up to then are kept, its end time is that of the last stored result, and it is reported and synced like any other run. Its log and attachments are lost, because they are written when a run ends.
+
 Every run also gets a **run UUID** (`runs.run_uuid`), the same in the local and upstream databases, and its start and end times with the station's UTC offset (`runs.started_at` / `runs.ended_at`, ISO 8601). Reports show the offset next to the start time, e.g. *15:04:05 21/12/2026 (UTC+02:00)*. See [Schema Reference](DATABASE_SETUP.md#schema-reference) for the database tables and the schema version.
 
 ---
@@ -310,6 +312,7 @@ Admins can also edit it from the browser with the [DUT Editor](ui.md#dut-editor-
           "setup":   "RailsSetup",    // optional
           "cleanup": "RailsCleanup",  // optional
           "attr": { "supply_voltage": 3.3 },
+          "decimals": 3,              // optional: default display precision of the suite's numeric tests
           "testcases": [
             {
               "name":      "3.3V Rail",
@@ -317,6 +320,7 @@ Admins can also edit it from the browser with the [DUT Editor](ui.md#dut-editor-
               "module":    "tests.power_tests",  // optional: overrides suite module
               "tolerance": { "min": 3.2, "max": 3.4 },
               "unit":      "V",
+              "decimals":  4,       // optional: digits after the point when shown (value and limits); overrides the suite
               "infoonly":  false,   // true → result is always INFOONLY, never PASS/FAIL
               "abortonfailure": false, // true → a FAIL/ERROR stops the run (cleanups still run)
               "skip":      false,   // true → skipped by default
@@ -661,15 +665,20 @@ for result in tester.test_run.test_results:
 The framework also exposes a REST endpoint for external automation. POST to `/req/` with a JSON body:
 
 ```json
-{ "cmd": "run", "dut": "Board Rev A", "program": "Production", "attr": {"fw_version": "2.0.1"} }
+{ "cmd": "run", "dut": "Board Rev A", "program": "Production", "serial_number": "SN-1234", "attr": {"fw_version": "2.0.1"} }
 ```
+
+`serial_number` is the unit under test, stored with the run. It is required for a program that needs a serial number, unless the program has a `default_serial_number`. The tester never fills in one of its own, nor one left over from the dashboard. Leave it out for a program with an `sn_generator`.
+
+When `require_login` is on, send an operator's name and password with every request (HTTP Basic authentication, for example `curl -u op1:secret`). The run is recorded under that operator. A login in a browser at the station does not apply to REST clients. Basic credentials are readable on the network unless the station uses HTTPS (`ssl_cert_file` / `ssl_key_file`).
 
 Returns `200` with a message, or `500` with an error description. Other status codes:
 
 | Code | Meaning |
 |---|---|
-| `401` | Login is required and no operator is logged in |
-| `403` | The program is admin-only and the logged-in operator is not an admin |
+| `400` | `serial_number` is missing, is not text, is not a registered reference unit, or was sent for a program that generates its own |
+| `401` | Login is required and the request has no valid operator credentials |
+| `403` | The program is admin-only and the operator is not an admin, or a required calibration is not valid |
 | `503` | The tester is not ready (setup mode / initialization failed); the body is the reason, e.g. `Tester initialization failed: ConnectionError: PSU not reachable` |
 
 `GET /req/` returns the tester status as JSON. It responds `200` when the tester can run tests, and `503` when it cannot — the JSON body then includes `"ready": false`, `"setup_reason"` (`missing_config`, `invalid_config` or `init_failed`) and `"error"` with the reason.

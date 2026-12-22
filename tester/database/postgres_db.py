@@ -18,8 +18,8 @@ class PostgreSQLDatabase(DatabaseInterface):
     RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by, lock_status, lock_details, run_kind, calibrations, software, reference, run_uuid, started_at, ended_at"
     RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number, station_id, abort_reason, aborted_by, lock_status, run_kind, run_uuid, started_at, ended_at"
     RESULT_TABLE = "results"
-    RESULT_COLS_DEF = "result_id SERIAL PRIMARY KEY, run_id INTEGER, date TEXT, suite TEXT, name TEXT, tolerance TEXT, value TEXT, unit TEXT, result TEXT, comment TEXT, infoonly INTEGER, skip INTEGER, attr TEXT, result_type TEXT, role TEXT"
-    RESULT_COLS = "run_id, date, suite, name, tolerance, value, unit, result, comment, infoonly, skip, attr, result_type, role"
+    RESULT_COLS_DEF = "result_id SERIAL PRIMARY KEY, run_id INTEGER, date TEXT, suite TEXT, name TEXT, tolerance TEXT, value TEXT, unit TEXT, result TEXT, comment TEXT, infoonly INTEGER, skip INTEGER, attr TEXT, result_type TEXT, role TEXT, display TEXT"
+    RESULT_COLS = "run_id, date, suite, name, tolerance, value, unit, result, comment, infoonly, skip, attr, result_type, role, display"
     OPERATORS_TABLE = "operators"
     OPERATORS_COLS_DEF = "operator_id SERIAL PRIMARY KEY, username TEXT UNIQUE NOT NULL, display_name TEXT, password_hash TEXT, role TEXT DEFAULT 'operator', active BOOLEAN DEFAULT TRUE"
     OPERATORS_COLS = "username, display_name, password_hash, role, active"
@@ -137,6 +137,10 @@ class PostgreSQLDatabase(DatabaseInterface):
                     cursor.execute(f"ALTER TABLE {self.RESULT_TABLE} ADD COLUMN role TEXT DEFAULT 'testcase'")
                     print("Added role column to existing PostgreSQL database")
 
+                if not col_exists(self.RESULT_TABLE, 'display'):
+                    cursor.execute(f'ALTER TABLE {self.RESULT_TABLE} ADD COLUMN display TEXT')
+                    print("Added display column to existing PostgreSQL database")
+
                 if not col_exists(self.RUNS_TABLE, 'serial_number'):
                     cursor.execute(f'ALTER TABLE {self.RUNS_TABLE} ADD COLUMN serial_number TEXT')
                     print("Added serial_number column to existing PostgreSQL database")
@@ -184,6 +188,44 @@ class PostgreSQLDatabase(DatabaseInterface):
                 cursor.execute(f'SELECT version FROM {self.SCHEMA_VERSION_TABLE} WHERE id = 1')
                 row = cursor.fetchone()
                 return int(row[0]) if row else None
+        finally:
+            self._return_connection(conn)
+
+    def finalize_interrupted_runs(self, station_id: str) -> list:
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    f"SELECT r.run_id, r.start_date, r.started_at, (SELECT MAX(date) FROM {self.RESULT_TABLE} "
+                    "WHERE run_id = r.run_id AND date NOT IN ('None', '')) "
+                    f"FROM {self.RUNS_TABLE} r WHERE r.station_id = %s "
+                    "AND (r.end_date IS NULL OR r.end_date IN ('None', '')) ORDER BY r.run_id", (station_id,))
+                rows = cursor.fetchall()
+                for run_id, start, started_at, last in rows:
+                    end, ended_at = self._interrupted_end(start, last, started_at)
+                    cursor.execute(f"UPDATE {self.RUNS_TABLE} SET end_date = %s, ended_at = %s, result = 'ABORTED', "
+                                   "abort_reason = %s WHERE run_id = %s",
+                                   (end, ended_at, self.INTERRUPTED_REASON, run_id))
+                conn.commit()
+        finally:
+            self._return_connection(conn)
+        return [int(r[0]) for r in rows]
+
+    def count_results(self, run_id: int) -> int:
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(f'SELECT COUNT(*) FROM {self.RESULT_TABLE} WHERE run_id = %s', (run_id,))
+                return int(cursor.fetchone()[0])
+        finally:
+            self._return_connection(conn)
+
+    def delete_results(self, run_id: int) -> None:
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(f'DELETE FROM {self.RESULT_TABLE} WHERE run_id = %s', (run_id,))
+                conn.commit()
         finally:
             self._return_connection(conn)
 
@@ -287,8 +329,9 @@ class PostgreSQLDatabase(DatabaseInterface):
                 entities = (run_id, result.date, result.suite, result.name, json.dumps(result.tolerance),
                            str(result.value), result.unit, str(result.result), result.comment,
                            result.infoonly, result.skip, str(result.attr), result.result_type,
-                           getattr(result, 'role', 'testcase'))
-                cursor.execute(f'INSERT INTO {self.RESULT_TABLE}({self.RESULT_COLS}) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)', entities)
+                           getattr(result, 'role', 'testcase'),
+                       json.dumps(getattr(result, 'display', {}) or {}))
+                cursor.execute(f'INSERT INTO {self.RESULT_TABLE}({self.RESULT_COLS}) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)', entities)
                 conn.commit()
         finally:
             self._return_connection(conn)
@@ -406,7 +449,7 @@ class PostgreSQLDatabase(DatabaseInterface):
             with conn.cursor() as cursor:
                 # Build the query - join results with runs to get DUT and program info
                 query = f'''
-                    SELECT res.run_id, res.date, res.suite, res.name, res.tolerance, res.value, res.unit, res.result, res.comment, res.infoonly, res.skip, res.attr, res.result_type, res.role, r.dut, r.program, r.station_id, r.run_kind
+                    SELECT res.run_id, res.date, res.suite, res.name, res.tolerance, res.value, res.unit, res.result, res.comment, res.infoonly, res.skip, res.attr, res.result_type, res.role, res.display, r.dut, r.program, r.station_id, r.run_kind
                     FROM {self.RESULT_TABLE} res
                     JOIN {self.RUNS_TABLE} r ON res.run_id = r.run_id
                     WHERE 1=1
@@ -529,7 +572,7 @@ class PostgreSQLDatabase(DatabaseInterface):
         conn = self._get_connection()
         try:
             with conn.cursor() as cursor:
-                cursor.execute(f'TRUNCATE {self.RESULT_TABLE}, {self.RUNS_TABLE} RESTART IDENTITY')
+                cursor.execute(f'TRUNCATE {self.RESULT_TABLE}, {self.RUNS_TABLE} CONTINUE IDENTITY')
                 conn.commit()
         finally:
             self._return_connection(conn)

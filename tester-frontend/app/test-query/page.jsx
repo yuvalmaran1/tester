@@ -58,7 +58,7 @@ const formatDuration = (startDate, endDate) => {
 };
 
 export default function TestQueryPage() {
-    const { isOnline } = useConnection();
+    const { isOnline, operatorName } = useConnection();
     const [loading, setLoading] = React.useState(false);
     const [testResults, setTestResults] = React.useState([]);
     const [availableTests, setAvailableTests] = React.useState([]);
@@ -120,10 +120,10 @@ export default function TestQueryPage() {
 
     React.useEffect(() => {
         if (isOnline) { getAvailableTests(); getAvailablePrograms(); getAvailableDuts(); getAvailableStations(); }
-    }, [isOnline, getAvailableTests, getAvailablePrograms, getAvailableDuts, getAvailableStations]);
+    }, [isOnline, operatorName, getAvailableTests, getAvailablePrograms, getAvailableDuts, getAvailableStations]);
 
     React.useEffect(() => { setTestResults([]); },
-        [selectedTests, selectedPrograms, selectedDuts, selectedStations, selectedKinds, selectedResults, startDate, endDate]);
+        [operatorName, selectedTests, selectedPrograms, selectedDuts, selectedStations, selectedKinds, selectedResults, startDate, endDate]);
 
     const MultiSelect = ({ label, value, onChange, options, labelOf = (o) => o }) => (
         <FormControl fullWidth size="small">

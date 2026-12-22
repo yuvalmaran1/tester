@@ -91,7 +91,7 @@ def test_rest_api_pdf_and_faults_survive_restart(make_tester, tester):
     assert [f["id"] for f in data["faults"]] == [fid]
     assert any(t["id"] == "fault_reported" for t in data["types"])
 
-    req = client.post("/req/", json={"cmd": "run", "dut": "Board", "program": "Production"})
+    req = client.post("/req/", json={"cmd": "run", "dut": "Board", "program": "Production", "serial_number": "SN-1"})
     assert req.status_code == 503 and b"out of service" in req.data
 
     pymupdf = pytest.importorskip("pymupdf")

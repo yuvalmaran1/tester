@@ -713,9 +713,9 @@ class TestReport:
             result_rows.append([
                 paragraph(elapsed),
                 paragraph(result_dict["Name"]),
-                paragraph(self._pdf_display_value(result_dict["Min"])),
-                paragraph(self._pdf_display_value(result_dict["Value"])),
-                paragraph(self._pdf_display_value(result_dict["Max"])),
+                paragraph(self._pdf_display_value(result_dict["Min"], result_dict.get("Decimals"))),
+                paragraph(self._pdf_display_value(result_dict["Value"], result_dict.get("Decimals"))),
+                paragraph(self._pdf_display_value(result_dict["Max"], result_dict.get("Decimals"))),
                 paragraph(result_dict["Unit"]),
                 result_badge(result_dict["Result"]),
                 paragraph(result_dict["Comment"]),
@@ -952,7 +952,7 @@ class TestReport:
         }.get(result_name, "#f1f5f9")
 
     @staticmethod
-    def _pdf_display_value(value):
+    def _pdf_display_value(value, decimals=None):
         if value is None or value == "":
             return ""
         text = str(value)
@@ -960,6 +960,8 @@ class TestReport:
             number = float(text)
         except (TypeError, ValueError):
             return text
+        if decimals is not None:
+            return f"{number:.{decimals}f}"     # the test's configured precision (keeps trailing zeros)
         return f"{number:.6g}"
 
     @classmethod
@@ -1014,10 +1016,12 @@ class TestReport:
                              strokeColor=colors.HexColor("#e2e8f0"), strokeWidth=0.35))
             drawing.add(Line(left, y, left + plot_width, y,
                              strokeColor=colors.HexColor("#e2e8f0"), strokeWidth=0.35))
-            drawing.add(String(x, bottom - 3.5 * mm, cls._pdf_display_value(x_min + fraction * (x_max - x_min)),
+            drawing.add(String(x, bottom - 3.5 * mm,
+                               cls._pdf_display_value(x_min + fraction * (x_max - x_min), plot_data.get("x_decimals")),
                                textAnchor="middle", fontName=cls.PDF_FONT, fontSize=7,
                                fillColor=colors.HexColor("#64748b")))
-            drawing.add(String(left - 2 * mm, y - 1.5, cls._pdf_display_value(y_min + fraction * (y_max - y_min)),
+            drawing.add(String(left - 2 * mm, y - 1.5,
+                               cls._pdf_display_value(y_min + fraction * (y_max - y_min), plot_data.get("decimals")),
                                textAnchor="end", fontName=cls.PDF_FONT, fontSize=7,
                                fillColor=colors.HexColor("#64748b")))
 
@@ -1145,10 +1149,13 @@ class TestReport:
             kw['fillcolor'] = fillcolor
         return go.Scatter(**kw)
 
-    def _axis_style(self, title, standoff=10):
+    def _axis_style(self, title, standoff=10, decimals=None):
         theme = self.PLOT_THEMES[self.DEFAULT_THEME]
-        return dict(title=title, title_standoff=standoff,
-                    gridcolor=theme['xaxis.gridcolor'], zerolinecolor=theme['xaxis.zerolinecolor'])
+        style = dict(title=title, title_standoff=standoff,
+                     gridcolor=theme['xaxis.gridcolor'], zerolinecolor=theme['xaxis.zerolinecolor'])
+        if decimals is not None:
+            style.update(tickformat=f'.{decimals}f', hoverformat=f'.{decimals}f')
+        return style
 
     # --------------------------------------------------------------- plot HTML
 
@@ -1180,8 +1187,8 @@ class TestReport:
                 **self._plot_layout(380),
                 title=dict(text=plot_name,
                            font=dict(color=self.PLOT_THEMES[self.DEFAULT_THEME]['title.font.color'], size=13)),
-                xaxis=self._axis_style(plot_data.get('xlabel', 'X')),
-                yaxis=self._axis_style(plot_data.get('ylabel', 'Y')),
+                xaxis=self._axis_style(plot_data.get('xlabel', 'X'), decimals=plot_data.get('x_decimals')),
+                yaxis=self._axis_style(plot_data.get('ylabel', 'Y'), decimals=plot_data.get('decimals')),
             )
             div_id = f'plot_{plot_name.replace(" ", "_")}'
             html += f'<div style="margin-bottom:1.5rem">{fig.to_html(include_plotlyjs=False, div_id=div_id)}</div>'
@@ -1208,8 +1215,8 @@ class TestReport:
 
         fig.update_layout(
             **self._plot_layout(260),
-            xaxis=self._axis_style(plot_data.get('xlabel', 'X'), 8),
-            yaxis=self._axis_style(plot_data.get('ylabel', 'Y'), 8),
+            xaxis=self._axis_style(plot_data.get('xlabel', 'X'), 8, decimals=plot_data.get('x_decimals')),
+            yaxis=self._axis_style(plot_data.get('ylabel', 'Y'), 8, decimals=plot_data.get('decimals')),
         )
         div_id = f'inline_{plot_name.replace(" ", "_")}'
         return f'<div class="plot-wrap">{fig.to_html(include_plotlyjs=False, div_id=div_id)}</div>'
@@ -1251,7 +1258,7 @@ class TestReport:
 
         CENTER_COLS = {'Time', 'Min', 'Value', 'Max', 'Unit', 'Result'}
         MONO_COLS   = {'Time', 'Min', 'Value', 'Max'}
-        SKIP_COLS   = {'PlotData', 'ResultType', 'X_Unit', 'Suite'}
+        SKIP_COLS   = {'PlotData', 'ResultType', 'X_Unit', 'Suite', 'Decimals', 'RawValue'}
 
         columns = [c for c in tests_results[0].keys() if c not in SKIP_COLS]
         suite_results_map = self._suite_results_map(tests_results)
@@ -2093,7 +2100,7 @@ html[data-theme="dark"] .company-logo{background:rgba(255,255,255,0.95);padding:
                 fw_ver = 'N/A'
 
         tester_ver = self.run.tester_ver if self.run.tester_ver else 'N/A'
-        generated  = self.run.end_date.strftime('%d %b %Y, %H:%M')
+        generated  = self.run.end_date.strftime('%d %b %Y, %H:%M') if self.run.end_date else 'run in progress'
         serial_number = getattr(self.run, 'serial_number', '') or '—'
         config_hash = getattr(self.run, 'config_hash', '') or '—'
         config_hash_display = (config_hash[:16] + '…') if len(config_hash) > 16 else config_hash

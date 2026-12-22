@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from contextvars import ContextVar
 import dataclasses
 import hashlib
 import platform
@@ -9,10 +10,12 @@ import copy
 import pyjson5 as json
 import os
 import ctypes
+import threading
 from threading import Lock, RLock, Thread
 from datetime import datetime, timedelta
 from importlib.metadata import PackageNotFoundError, version
 from abc import ABC, abstractmethod, ABCMeta
+from flask import has_request_context, request
 from .TestDB import TestDB
 from .TestProgram import TestProgram
 from .TestResult import TestResult
@@ -49,6 +52,11 @@ from .Operator import hash_password, verify_password
 from .manual import MANUAL_FILE
 from .paths import app_path
 
+#: ``(operator,)`` while a state event is built for one particular client (``Tester._acting_as``).
+_acting_operator: ContextVar[tuple | None] = ContextVar('tester_acting_operator', default=None)
+_REQUESTER = object()
+
+
 class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin, ABC):
     __metaclass__ = ABCMeta
     DEFAULT_REPORT_PATH = './report.html'
@@ -83,6 +91,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin,
         duts_doc = json.load(open(config.duts_file, 'r', encoding='utf-8-sig'))
         self.duts_configuration = duts_doc.get('configuration') or {}
         self.duts = self.populate_duts(duts_doc)
+        self._finalize_interrupted_runs()
         self._init_calibrations(duts_doc)
         self.reference_units = parse_reference_units(duts_doc)
         self._reference_unit = None
@@ -106,7 +115,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin,
         self.failure_stop = None  # name of the abortonfailure test that stopped the current run
         self.serial_number = ''
         self.run_thread = None
-        self.current_operator = None  # dict with id/username/display_name/role or None
+        self.current_operator = None  # see the property
         self._reload_lock = RLock()
 
         # Seed admin and resolve initial operator
@@ -122,6 +131,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin,
             ssl_cert_file=config.ssl_cert_file,
             ssl_key_file=config.ssl_key_file,
         )
+        self.interface.personalise_handler = self._personalise
+        self.interface.is_authenticated_handler = self._is_authenticated
         self.interface.connect_handler = self._client_connected_handler
         self.interface.disconnect_handler = self._client_disconnected_handler
         self.interface.set_dut_handler = self._set_dut_handler
@@ -200,6 +211,14 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin,
         self._start_calibration_timer()
         if config.ui is True:
             self.interface.run()
+
+    def _finalize_interrupted_runs(self) -> None:
+        """Close runs left open by a power loss or crash, so they can be read, reported and synced."""
+        try:
+            for run_id in self.db.db.finalize_interrupted_runs(self.station_id):
+                self.logger.warning(f"Run #{run_id} was interrupted before it ended; recorded as ABORTED")
+        except Exception as exc:
+            self.logger.error(f"Could not close interrupted runs: {exc}")
 
     def populate_duts(self, d):
         dut_list = []
@@ -283,7 +302,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin,
         self.select_program(program_name=program_name)
 
     def _client_connected_handler(self):
-        self.interface.emit_event(TesterRequest.State.value, self.state)
+        self.interface.reply_event(TesterRequest.State.value, self.state)
 
     def _client_disconnected_handler(self):
         pass
@@ -503,6 +522,25 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin,
         # Broadcast the change to all connected clients
         self.interface.emit_event(TesterRequest.TestExecuteState.value, data)
 
+    def _set_rest_serial(self, serial) -> str:
+        """Take the serial number of a REST run; returns an error message or ''.
+
+        The station never makes one up: without ``serial_number`` only a program's own
+        ``default_serial_number`` is used, never a serial left over from the dashboard.
+        """
+        program = self.active_program
+        if serial is None or serial == '':
+            if program.needs_serial_input and program.sn_generator is None and not program.default_serial_number:
+                return f"serial_number is required for program {program.name}"
+            self.serial_number = program.default_serial_number
+            return ''
+        if isinstance(serial, bool) or not isinstance(serial, (str, int)):
+            return "serial_number must be a string"
+        if program.sn_generator is not None:
+            return f"Program {program.name} generates its own serial numbers; do not send serial_number"
+        self.serial_number = str(serial).strip()
+        return ''
+
     def _request_handler(self, req):
         if not self._is_authenticated():
             return {"code": 401, "data": "Authentication required"}
@@ -537,13 +575,16 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin,
                 return {"code": 500, "data": f"Program {program} not found for DUT {dut}"}
 
             self._attr_handler(attr)
+            error = self._set_rest_serial(req.get('serial_number'))
+            if error:
+                return {"code": 400, "data": error}
             try:
                 self.run()
             except CalibrationRequiredError as exc:
                 return {"code": 403, "data": str(exc)}
             except Maintenance.StationFaultError as exc:
                 return {"code": 503, "data": str(exc)}
-            except ReferenceUnitError as exc:
+            except ValueError as exc:       # includes ReferenceUnitError
                 return {"code": 400, "data": str(exc)}
             return {"code": 200, "data": f"Running DUT {dut} Program {program}"}
 
@@ -555,6 +596,96 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin,
                 return {"code": 200, "data": "Stopping"}
 
     # ── Operator / authentication helpers ────────────────────────────────────
+
+    @property
+    def current_operator(self) -> dict | None:
+        """The operator (id, username, display_name, role) this code acts for, or None.
+
+        While a browser or REST request is handled: the operator logged in on *that* browser
+        session, or named by the request's Basic credentials. In the run thread: whoever started
+        the run. Elsewhere: the operator set by code that embeds the tester.
+        Without ``require_login`` it is always the built-in admin.
+        """
+        if _acting_operator.get() is not None:
+            return _acting_operator.get()[0]
+        if not self.config.require_login:
+            return self._station_operator
+        if has_request_context():
+            return self.interface.sessions.get(self.interface.session_key()) or self._basic_auth_operator()
+        if threading.current_thread() is getattr(self, 'run_thread', None):
+            return self._run_operator
+        return self._station_operator
+
+    @current_operator.setter
+    def current_operator(self, operator: dict | None) -> None:
+        if self.config.require_login and has_request_context():
+            self.interface.sessions.set(self.interface.session_key(), operator)
+        else:
+            self._station_operator = operator
+
+    @contextmanager
+    def _acting_as(self, operator: dict | None):
+        token = _acting_operator.set((operator,))
+        try:
+            yield
+        finally:
+            _acting_operator.reset(token)
+
+    def _verify_operator(self, username: str, password: str) -> dict | None:
+        op = self.db.get_operator_by_username(username)
+        if op and op.get('active') and verify_password(password, op.get('password_hash', '')):
+            return {k: v for k, v in op.items() if k != 'password_hash'}
+        return None
+
+    def _basic_auth_operator(self) -> dict | None:
+        """Operator named by an HTTP request's Basic credentials (REST clients)."""
+        if getattr(request, 'sid', None) or request.authorization is None:
+            return None
+        if 'tester.operator' not in request.environ:        # checking a password is slow: once per request
+            auth = request.authorization
+            request.environ['tester.operator'] = (
+                self._verify_operator(auth.username or '', auth.password or '') if auth.type == 'basic' else None)
+        return request.environ['tester.operator']
+
+    def _admin_logged_in(self) -> bool:
+        return any(op.get('role') == 'admin' for op in self.interface.sessions.operators())
+
+    def _operators_changed(self) -> None:
+        self.interface.sessions.refresh(self.db.list_operators())
+        self._update_tester()
+
+    def _personalise(self, event: str, payload, operator=_REQUESTER):
+        """What one client may see of a state event; None: do not send it.
+
+        The state is built once for the station. The operator, manual controls and program list
+        depend on who is logged in on the receiving browser, and a browser with no login gets
+        neither results nor the log.
+        """
+        if not self.config.require_login or payload is None:
+            return payload
+        if operator is _REQUESTER:
+            operator = self.current_operator
+        with self._acting_as(operator):
+            if event == TesterRequest.Tester.value:
+                return self._personal_tester(payload)
+            if event == TesterRequest.State.value:
+                state = dict(payload)
+                if state.get('tester'):
+                    state['tester'] = self._personal_tester(state['tester'])
+                if self.active_dut:
+                    allowed = [p for p in self.active_dut.programs if self._program_allowed(p)]
+                    state['programs'] = [p.name for p in allowed]
+                    state['program_kinds'] = {p.name: p.kind for p in allowed}
+                if operator is None:
+                    state['run'], state['log'] = [], []
+                return state
+            return payload if operator is not None else None
+
+    def _personal_tester(self, tester: dict) -> dict:
+        t = dict(tester, operator=self.current_operator, manual_controls=self._visible_manual_controls())
+        if self.current_operator is None:
+            t['serial_number'] = ''
+        return t
 
     def _is_authenticated(self):
         return not self.config.require_login or self.current_operator is not None
@@ -588,17 +719,17 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin,
     def _login_handler(self, data):
         username = (data or {}).get('username', '')
         password = (data or {}).get('password', '')
-        op = self.db.get_operator_by_username(username)
-        if op and op.get('active') and verify_password(password, op.get('password_hash', '')):
-            self.current_operator = {k: v for k, v in op.items() if k != 'password_hash'}
+        op = self._verify_operator(username, password)
+        if op:
+            self.current_operator = op
             if self.active_program and not self.serial_number:
                 self._set_program_serial_default()
             self._update_tester()
             self._refresh_program_access()
-            self.interface.emit_event(TesterRequest.LoginResult.value, {'success': True, 'operator': self.current_operator})
+            self.interface.reply_event(TesterRequest.LoginResult.value, {'success': True, 'operator': self.current_operator})
             self.logger.info(f"Operator '{username}' logged in")
         else:
-            self.interface.emit_event(TesterRequest.LoginResult.value, {'success': False, 'error': 'Invalid username or password'})
+            self.interface.reply_event(TesterRequest.LoginResult.value, {'success': False, 'error': 'Invalid username or password'})
 
     def _logout_handler(self):
         if self.current_operator:
@@ -608,6 +739,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin,
             self.active_program
             and not self.active_program.default_serial_number
             and self.serial_number == self.ADMIN_DEFAULT_SERIAL_NUMBER
+            and not self.running and not self._admin_logged_in()
         ):
             self.serial_number = ''
         self._update_tester()
@@ -617,7 +749,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin,
         """Re-publish the program list and leave an admin-only program when the operator changes."""
         if not self.active_dut:
             return
-        if self.active_program and not self.running and not self._program_allowed(self.active_program):
+        if (self.active_program and not self.running and not self._program_allowed(self.active_program)
+                and not self._admin_logged_in()):     # an admin on another browser may be using it
             self.select_program(None)
         self._update_programs()
 
@@ -625,7 +758,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin,
         if not self.current_operator or self.current_operator.get('role') != 'admin':
             return
         ops = self.db.list_operators()
-        self.interface.emit_event(TesterRequest.OperatorList.value, ops)
+        self.interface.reply_event(TesterRequest.OperatorList.value, ops)
 
     def _add_operator_handler(self, data):
         if not self.current_operator or self.current_operator.get('role') != 'admin':
@@ -638,7 +771,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin,
             return
         try:
             self.db.add_operator(username, display_name or username, hash_password(password), role)
-            self.interface.emit_event(TesterRequest.OperatorList.value, self.db.list_operators())
+            self.interface.reply_event(TesterRequest.OperatorList.value, self.db.list_operators())
         except Exception as e:
             self.logger.error(f"Failed to add operator '{username}': {e}")
 
@@ -652,7 +785,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin,
         if op_id is None:
             return
         self.db.update_operator(op_id, display_name, role, active)
-        self.interface.emit_event(TesterRequest.OperatorList.value, self.db.list_operators())
+        self._operators_changed()
+        self.interface.reply_event(TesterRequest.OperatorList.value, self.db.list_operators())
 
     def _delete_operator_handler(self, data):
         if not self.current_operator or self.current_operator.get('role') != 'admin':
@@ -664,7 +798,8 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin,
         if self.current_operator.get('id') == op_id:
             return
         self.db.delete_operator(op_id)
-        self.interface.emit_event(TesterRequest.OperatorList.value, self.db.list_operators())
+        self._operators_changed()
+        self.interface.reply_event(TesterRequest.OperatorList.value, self.db.list_operators())
 
     def _update_operator_password_handler(self, data):
         if not self.current_operator:
@@ -686,7 +821,7 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin,
             payload = {'success': success}
             if error:
                 payload['error'] = error
-            self.interface.emit_event(TesterRequest.ClearDatabaseResult.value, payload)
+            self.interface.reply_event(TesterRequest.ClearDatabaseResult.value, payload)
 
         if not self.current_operator or self.current_operator.get('role') != 'admin':
             return result(False, 'Admin access required')

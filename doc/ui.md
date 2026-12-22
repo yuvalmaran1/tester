@@ -38,7 +38,7 @@ For production stations, terminating TLS at a managed reverse proxy such as ngin
 
 ## Login and logout
 
-When `require_login=True` (the default), a login dialog is shown on every page until an operator signs in. The sidebar shows the logged-in operator and a **Log out** button. Logging out returns the station to the login dialog; logging out from the Admin page also navigates back to the Dashboard.
+When `require_login=True` (the default), a login dialog is shown on every page until an operator signs in. The login belongs to that browser: its tabs share it, while other browsers and other PCs log in for themselves. Runs, results, reports and the log are only sent to a browser that is logged in. Everybody logs in again after the tester restarts. The selected DUT, program and serial number belong to the station and are the same on every browser. The sidebar shows the logged-in operator and a **Log out** button. Logging out returns that browser to the login dialog; logging out from the Admin page also navigates back to the Dashboard.
 
 ## Admin panel (`/admin`)
 

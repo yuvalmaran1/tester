@@ -38,7 +38,7 @@ const TYPE_COLOR = {
 const BAD = new Set(['FAIL', 'ERROR', 'expired', 'failed']);
 
 export default function MaintenancePage() {
-    const { isOnline } = useConnection();
+    const { isOnline, operatorName } = useConnection();
     const [data, setData] = React.useState(null);
     const [error, setError] = React.useState('');
     const [loading, setLoading] = React.useState(true);
@@ -65,7 +65,7 @@ export default function MaintenancePage() {
             .finally(() => setLoading(false));
     }, [params]);
 
-    React.useEffect(() => { if (isOnline) load(); }, [isOnline, load]);
+    React.useEffect(() => { if (isOnline) load(); }, [isOnline, operatorName, load]);
 
     // Live calibration status & operator role from the tester state
     React.useEffect(() => {

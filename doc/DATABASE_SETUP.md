@@ -179,13 +179,14 @@ The `schema_version` table holds a single row (`id = 1`): `version` (integer), `
 |---|---|
 | 1 | First versioned schema: adds `runs.run_uuid`, `runs.started_at`, `runs.ended_at`, `runs.reference`, the `schema_version` table and the indexes below. |
 | 2 | Adds the `health_daily` table (station health rollups). |
+| 3 | Adds `results.display` (JSON: `decimals`, `x_decimals`, `x_unit`) so reports show values as configured when the run was made. |
 
 ### Tables
 
 | Table | Key | Columns |
 |---|---|---|
 | `runs` | `run_id` | `tester`, `tester_ver`, `dut`, `dut_desc`, `dut_product_id`, `dut_image`, `program`, `program_desc`, `start_date`, `end_date`, `result`, `log` (JSON list, large), `attachment` (zip, large), `program_modified`, `program_attr` (JSON), `operator`, `serial_number`, `config_hash`, `station_config_hash`, `station_id`, `hostname`, `framework_version`, `python_version`, `os`, `metadata` (JSON), `abort_reason`, `aborted_by`, `lock_status`, `lock_details` (JSON), `run_kind`, `calibrations` (JSON), `software` (JSON), `reference` (JSON), `run_uuid`, `started_at`, `ended_at` |
-| `results` | `result_id` | `run_id`, `date`, `suite`, `name`, `tolerance` (JSON text), `value` (text; parse with `TestResultFactory`), `unit`, `result`, `comment`, `infoonly`, `skip`, `attr` (JSON), `result_type`, `role` (`testcase`, `setup`, `cleanup`) |
+| `results` | `result_id` | `run_id`, `date`, `suite`, `name`, `tolerance` (JSON text), `value` (text; parse with `TestResultFactory`), `unit`, `result`, `comment`, `infoonly`, `skip`, `attr` (JSON), `result_type`, `role` (`testcase`, `setup`, `cleanup`), `display` (JSON display settings: `decimals`, `x_decimals`, `x_unit`) |
 | `operators` | `operator_id` | `username` (unique), `display_name`, `password_hash`, `role`, `active` |
 | `station_locks` | `station_id` | `locked`, `locked_by`, `locked_at`, `note`, `manifest` (JSON), `last_seen_manifest` (JSON) |
 | `maintenance_operations` | `id` | `timestamp`, `station_id`, `operator`, `event_type`, `category`, `summary`, `asset`, `result`, `run_id`, `corrects_id`, `details` (JSON). Audit history and the maintenance log (append-only); includes `downtime_reason` and `db_backup` events. |
@@ -196,6 +197,8 @@ The `schema_version` table holds a single row (`id = 1`): `version` (integer), `
 | `sync_ledger` | `source_station_id`, `entity_type`, `source_id` | `upstream_id`, `synced_at` (upstream PostgreSQL only) |
 
 Indexes: `idx_runs_run_uuid` (`runs.run_uuid`), `idx_runs_station_start` (`runs.station_id, start_date`), `idx_results_run_id` (`results.run_id`). On a large existing database the first start-up after upgrading builds them once, which can take a while.
+
+**Run ids** are never reused, also after **Clear Database**: the sync ledger, fault resolutions and the maintenance log refer to runs by id. On the first sync after start-up the station compares its runs with the upstream ledger and sends any that are missing, such as runs skipped by versions that did reuse ids. A new, empty upstream database only receives new runs. Every run that has ended is synced, including runs with only info-only tests (`UNKNOWN`) and interrupted ones (`ABORTED`).
 
 **Run identity and time.** `run_uuid` is a random UUID created when the run starts; it is the same in the local and upstream databases (the upstream `run_id` differs) and links a run to anything that refers to it from outside. Upstream sync links a run that is already upstream under its `run_uuid` instead of inserting it again (for example after the local DB was restored from a backup). `started_at` / `ended_at` are ISO 8601 with the station's UTC offset at that moment, e.g. `2026-12-21T15:04:05.123456+02:00`, so they stay correct across sites and daylight-saving changes. Runs recorded before schema version 1 have these three columns empty; for them only the local `start_date` / `end_date` are known.
 

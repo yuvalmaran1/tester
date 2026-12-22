@@ -119,7 +119,7 @@ Wire-up only:
 | `GET /get_available_duts` | Unique DUT names from the database |
 | `GET /query_test_results` | Query test results with filters (used by Tests page) |
 | `GET /dut_image` | DUT image for the active DUT |
-| `POST /req/` | Programmatic control (run, stop) |
+| `POST /req/` | Programmatic control (run with `serial_number`, stop); operator credentials by HTTP Basic |
 
 ---
 

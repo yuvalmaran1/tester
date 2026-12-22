@@ -30,8 +30,17 @@ class TestResultFactory:
         except (json.Json5DecoderException, json.Json5Exception, TypeError, ValueError):
             tolerance = {}
 
+        try:
+            display = json.loads(d.get('display') or '{}')
+            if not isinstance(display, dict):
+                display = {}
+        except (json.Json5DecoderException, json.Json5Exception, TypeError, ValueError):
+            display = {}
+
         cfg = TestConfig(attr=d['attr'], tolerance=tolerance, unit=d['unit'], \
-                         name=d['name'], infoonly=d['infoonly'], skip=d['skip'])
+                         name=d['name'], infoonly=d['infoonly'], skip=d['skip'],
+                         x_unit=display.get('x_unit') or '',
+                         decimals=display.get('decimals'), x_decimals=display.get('x_decimals'))
         try:
             value = self.tr_dict[d['result_type']].value_from_str(d['value'])
         except:

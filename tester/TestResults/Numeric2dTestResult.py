@@ -50,6 +50,10 @@ class Numeric2dTestResult(TestResult):
                 "xlabel": self.x_unit,
                 "ylabel": self.unit
                 }
+            if getattr(self, 'decimals', None) is not None:
+                self.plot_data["decimals"] = self.decimals
+            if getattr(self, 'x_decimals', None) is not None:
+                self.plot_data["x_decimals"] = self.x_decimals
 
             # check y for each point
             ret = TestResult.TestEval.PASS

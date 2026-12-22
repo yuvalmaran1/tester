@@ -20,8 +20,8 @@ class SQLiteDatabase(DatabaseInterface):
     RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by, lock_status, lock_details, run_kind, calibrations, software, reference, run_uuid, started_at, ended_at"
     RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number, station_id, abort_reason, aborted_by, lock_status, run_kind, run_uuid, started_at, ended_at"
     RESULT_TABLE = "results"
-    RESULT_COLS_DEF = "result_id integer primary key autoincrement, run_id integer, date text, suite text, name text, tolerance text, value text, unit text, result text, comment text, infoonly integer, skip integer, attr text, result_type text, role text"
-    RESULT_COLS = "run_id, date, suite, name, tolerance, value, unit, result, comment, infoonly, skip, attr, result_type, role"
+    RESULT_COLS_DEF = "result_id integer primary key autoincrement, run_id integer, date text, suite text, name text, tolerance text, value text, unit text, result text, comment text, infoonly integer, skip integer, attr text, result_type text, role text, display text"
+    RESULT_COLS = "run_id, date, suite, name, tolerance, value, unit, result, comment, infoonly, skip, attr, result_type, role, display"
     OPERATORS_TABLE = "operators"
     OPERATORS_COLS_DEF = "operator_id integer primary key autoincrement, username text unique not null, display_name text, password_hash text, role text default 'operator', active integer default 1"
     OPERATORS_COLS = "username, display_name, password_hash, role, active"
@@ -103,7 +103,7 @@ class SQLiteDatabase(DatabaseInterface):
                     needs_migration = True
             if self.RESULT_TABLE in existing_tables:
                 cursor.execute(f"PRAGMA table_info({self.RESULT_TABLE})")
-                if 'role' not in {col[1] for col in cursor.fetchall()}:
+                if not {'role', 'display'} <= {col[1] for col in cursor.fetchall()}:
                     needs_migration = True
             if self.STATION_LOCKS_TABLE in existing_tables:
                 cursor.execute(f"PRAGMA table_info({self.STATION_LOCKS_TABLE})")
@@ -177,6 +177,9 @@ class SQLiteDatabase(DatabaseInterface):
             if 'role' not in result_columns:
                 cursor.execute(f"ALTER TABLE {self.RESULT_TABLE} ADD COLUMN role text DEFAULT 'testcase'")
                 print("Added role column to existing database")
+            if 'display' not in result_columns:
+                cursor.execute(f"ALTER TABLE {self.RESULT_TABLE} ADD COLUMN display text")
+                print("Added display column to existing database")
 
             for name, table, cols in self.INDEXES:
                 cursor.execute(f"PRAGMA table_info({table})")
@@ -206,6 +209,29 @@ class SQLiteDatabase(DatabaseInterface):
             except sqlite3.OperationalError:
                 return None
         return int(row[0]) if row else None
+
+    def finalize_interrupted_runs(self, station_id: str) -> list:
+        with self._connect() as con:
+            rows = con.execute(
+                f"SELECT r.run_id, r.start_date, r.started_at, (SELECT MAX(date) FROM {self.RESULT_TABLE} "
+                "WHERE run_id = r.run_id AND date NOT IN ('None', '')) "
+                f"FROM {self.RUNS_TABLE} r WHERE r.station_id = ? "
+                "AND (r.end_date IS NULL OR r.end_date IN ('None', '')) ORDER BY r.run_id", (station_id,)).fetchall()
+            for run_id, start, started_at, last in rows:
+                end, ended_at = self._interrupted_end(start, last, started_at)
+                con.execute(f"UPDATE {self.RUNS_TABLE} SET end_date = ?, ended_at = ?, result = 'ABORTED', "
+                            "abort_reason = ? WHERE run_id = ?", (end, ended_at, self.INTERRUPTED_REASON, run_id))
+            con.commit()
+        return [int(r[0]) for r in rows]
+
+    def count_results(self, run_id: int) -> int:
+        with self._connect() as con:
+            return int(con.execute(f'SELECT COUNT(*) FROM {self.RESULT_TABLE} WHERE run_id = ?', (run_id,)).fetchone()[0])
+
+    def delete_results(self, run_id: int) -> None:
+        with self._connect() as con:
+            con.execute(f'DELETE FROM {self.RESULT_TABLE} WHERE run_id = ?', (run_id,))
+            con.commit()
 
     def health_add(self, station_id: str, day: str, metric: str, item: str, delta: float = 1) -> None:
         """Add *delta* to a daily health counter."""
@@ -289,8 +315,9 @@ class SQLiteDatabase(DatabaseInterface):
             entities = (run_id, str(result.date), result.suite, result.name, json.dumps(result.tolerance),
                        str(result.value), result.unit, str(result.result), result.comment,
                        result.infoonly, result.skip, str(result.attr), result.result_type,
-                       getattr(result, 'role', 'testcase'))
-            cursor.execute(f'INSERT INTO {self.RESULT_TABLE}({self.RESULT_COLS}) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)', entities)
+                       getattr(result, 'role', 'testcase'),
+                       json.dumps(getattr(result, 'display', {}) or {}))
+            cursor.execute(f'INSERT INTO {self.RESULT_TABLE}({self.RESULT_COLS}) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', entities)
             con.commit()
 
     def get_run(self, run_id: int) -> TestRun:
@@ -388,7 +415,7 @@ class SQLiteDatabase(DatabaseInterface):
 
             # Build the query - join results with runs to get DUT and program info
             query = f'''
-                SELECT res.run_id, res.date, res.suite, res.name, res.tolerance, res.value, res.unit, res.result, res.comment, res.infoonly, res.skip, res.attr, res.result_type, res.role, r.dut, r.program, r.station_id, r.run_kind
+                SELECT res.run_id, res.date, res.suite, res.name, res.tolerance, res.value, res.unit, res.result, res.comment, res.infoonly, res.skip, res.attr, res.result_type, res.role, res.display, r.dut, r.program, r.station_id, r.run_kind
                 FROM {self.RESULT_TABLE} res
                 JOIN {self.RUNS_TABLE} r ON res.run_id = r.run_id
                 WHERE 1=1
@@ -491,10 +518,8 @@ class SQLiteDatabase(DatabaseInterface):
             cursor = con.cursor()
             cursor.execute(f'DELETE FROM {self.RESULT_TABLE}')
             cursor.execute(f'DELETE FROM {self.RUNS_TABLE}')
-            cursor.execute(
-                "DELETE FROM sqlite_sequence WHERE name IN (?, ?)",
-                (self.RESULT_TABLE, self.RUNS_TABLE),
-            )
+            # sqlite_sequence is kept: run ids are never reused, because the upstream sync
+            # ledger, fault resolutions and the maintenance log refer to runs by id.
             con.commit()
 
     # ── Calibration validity ────────────────────────────────────────────────
@@ -763,11 +788,23 @@ class SQLiteDatabase(DatabaseInterface):
             cursor = con.cursor()
             cursor.execute(
                 f"SELECT run_id FROM {self.RUNS_TABLE} "
-                f"WHERE run_id > ? AND end_date IS NOT NULL AND end_date != 'None' AND result != 'UNKNOWN' "
+                f"WHERE run_id > ? AND end_date IS NOT NULL AND end_date NOT IN ('None', '') "
                 f"ORDER BY run_id ASC",
                 (int(after_run_id),),
             )
             return [int(r[0]) for r in cursor.fetchall()]
+
+    def list_completed_run_keys(self) -> list:
+        """``(run_id, run_uuid, start_date)`` of every completed run, to compare with the upstream ledger."""
+        with self._connect() as con:
+            rows = con.execute(
+                f"SELECT run_id, run_uuid, start_date FROM {self.RUNS_TABLE} "
+                "WHERE end_date IS NOT NULL AND end_date NOT IN ('None', '') ORDER BY run_id").fetchall()
+        return [(int(r[0]), r[1] or '', r[2] or '') for r in rows]
+
+    def max_run_id(self) -> int:
+        with self._connect() as con:
+            return int(con.execute(f'SELECT COALESCE(MAX(run_id), 0) FROM {self.RUNS_TABLE}').fetchone()[0])
 
     def list_config_history_after(self, after_id: int) -> list:
         return self.list_maintenance_operations_after(after_id)
