@@ -45,6 +45,7 @@ STATION_EVENTS = {
     'software_verified': 'software_verified',
     'station_config_updated': 'station_config',
     'dut_config_updated': 'dut_config',
+    'db_backup': 'db_backup',
 }
 ENTRY_TYPES = (
     'maintenance_run',
@@ -61,6 +62,8 @@ ENTRY_TYPES = (
     'software_verified',
     'station_config',
     'dut_config',
+    'db_backup',
+    'downtime',
 )
 TYPE_LABELS = {
     'maintenance_run': 'Maintenance run',
@@ -77,6 +80,8 @@ TYPE_LABELS = {
     'software_verified': 'Software verified',
     'station_config': 'Station config',
     'dut_config': 'DUT config',
+    'db_backup': 'Database backup',
+    'downtime': 'Downtime',
 }
 KIND_LABELS = {'calibration': 'Calibration', 'self_test': 'Self-test', 'verification': 'Verification'}
 MAX_TEXT = 2000
@@ -194,6 +199,20 @@ def build_log(db, station_id: str, start: str = '', end: str = '', types=None, c
                 'asset': h.get('asset') or details.get('asset', ''),
                 'operator': h.get('operator') or '', 'run_id': None, 'result': '',
             })
+        elif etype == 'downtime_reason' and 'downtime' in want:
+            reason = details.get('reason', '') or ''
+            if category and reason != category:
+                continue
+            dur = details.get('duration_s')
+            span = f" ({_duration_text(dur)} down)" if isinstance(dur, (int, float)) and dur >= 0 else ''
+            out.append({
+                'id': f"downtime-{h['id']}", 'entry_id': h['id'], 'time': t, 'type': 'downtime',
+                'type_label': TYPE_LABELS['downtime'], 'category': reason or 'No reason given',
+                'title': reason or 'No reason given',
+                'text': (h.get('summary', '') or '') + span,
+                'operator': h.get('operator') or '', 'run_id': None, 'asset': '',
+                'result': '' if reason else 'failed',
+            })
         elif etype in CAL_EVENTS and CAL_EVENTS[etype] in want and not category:
             typ = CAL_EVENTS[etype]
             out.append({
@@ -237,6 +256,15 @@ def build_log(db, station_id: str, start: str = '', end: str = '', types=None, c
 
     out.sort(key=lambda e: (e['time'], e['id']), reverse=True)
     return out
+
+
+def _duration_text(seconds) -> str:
+    seconds = int(seconds)
+    if seconds < 3600:
+        return f"{max(1, seconds // 60)} min"
+    if seconds < 86400:
+        return f"{seconds / 3600:.1f} h"
+    return f"{seconds / 86400:.1f} days"
 
 
 def _fault_text(details: dict) -> str:
@@ -641,6 +669,8 @@ def render_pdf(*, entries: list[dict], calibrations: list[dict], station: dict, 
             'software_verified': ('#059669', '#ecfdf5'),
             'station_config': ('#4f46e5', '#eef2ff'),
             'dut_config': ('#0284c7', '#f0f9ff'),
+            'db_backup': ('#059669', '#ecfdf5'),
+            'downtime': ('#d97706', '#fffbeb'),
         }
         for i, e in enumerate(entries):
             text = e.get('text', '')

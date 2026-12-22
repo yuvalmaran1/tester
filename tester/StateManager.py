@@ -134,6 +134,7 @@ class StateManagerMixin:
             "calibration": self.calibration_snapshot() if hasattr(self, "calibration_snapshot") else None,
             "faults": self.open_faults() if hasattr(self, "open_faults") else [],
             "software": self.software_snapshot() if hasattr(self, "software_snapshot") else None,
+            "downtime_prompt": getattr(self, "downtime_prompt", None),
         }
         if emit:
             self._emit_coalesced(TesterRequest.Tester.value, 'tester')

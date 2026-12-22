@@ -219,6 +219,25 @@ class ReadFixtureId(StringTestCase):
 
 ---
 
+## Instrument errors (station health)
+
+Count instrument communication problems so they show per instrument and per day on **Admin → Station Health** (see the user guide, *Station health and downtime reasons*):
+
+```python
+from tester.TestUtil import InstrumentError, StationHealth
+
+class Dmm:
+    def read_voltage(self):
+        reply = self._query('MEAS:VOLT?')
+        if not reply:
+            raise InstrumentError('dmm', 'no reply to MEAS:VOLT?')   # the test using it is ERROR
+        return float(reply)
+
+StationHealth().instrument_error('psu', 'retried after timeout')   # count without failing anything
+```
+
+Failed Manual Control readings, actions and console commands are counted automatically under the control's id.
+
 ## Aborting a Run from a Test
 
 Raise `AbortRunException` to stop the run (remaining tests are skipped, cleanups still run). The message is stored as the test's comment and as the run's stop reason (`Aborted by test '<name>': <message>`):

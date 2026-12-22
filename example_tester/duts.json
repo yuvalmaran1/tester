@@ -515,6 +515,15 @@
             ]
         }
     ],
+    "downtime_reasons": [
+        "Power loss",
+        "Instrument fault",
+        "Fixture or cable repair",
+        "Software or configuration change",
+        "Planned maintenance",
+        "No operator or no material",
+        "Other"
+    ],
     "maintenance_categories": [
         "Pogo pin replacement",
         "Fixture cleaning",

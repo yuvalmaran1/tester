@@ -511,6 +511,29 @@ Two separate controls keep results trustworthy:
   Locking the station cannot clear *modified*: the reference is fixed when the release is built. Every report shows the release and its hash, so stations running the same release show the same hash. The manifest is not signed, so compare release hashes across stations (or in the upstream database) to detect a tampered manifest. Because `duts.json` is part of the release, saving it with the DUT Editor on an installed station makes the station *modified*; ship configuration changes as a new release.
 - **Station lock** (`tester/StationLock.py`). An administrator locks the station's own settings (`station.json`) once they are qualified (Maintenance page). Changing them afterwards shows the station as *drifted*; unlock, change and lock again to qualify new settings. The lock does not cover the software. Locks created by earlier versions, which also stored software hashes, are evaluated on `station.json` only.
 
+### Station health and downtime reasons
+
+The tester collects health indicators locally and stores them as daily rollups (`health_daily` table): free disk space on the data drive and the database size (sampled at start-up, after each run and when the panel is opened), the last database backup (each **Download backup** is a `db_backup` maintenance log entry), unhandled exceptions per day (run thread, test code escaping its protection, other threads), and instrument communication errors per day per instrument. **Admin → Station Health** shows them for the last 7 days with warnings (disk below 10 %, no backup or one older than 30 days on SQLite stations, errors today). REST: `GET /api/health` (admin). `tester.health_snapshot()` returns the same JSON-serialisable dict, ready for a fleet heartbeat.
+
+Instrument errors are counted without framework code in your drivers when:
+
+- a driver or test raises `InstrumentError` (the test is ERROR as usual):
+
+  ```python
+  from tester.TestUtil import InstrumentError
+  raise InstrumentError('dmm', 'no response to *IDN?')
+  ```
+- a Manual Control reading, action or console command fails (counted under the control's id);
+- code reports one directly: `StationHealth().instrument_error('psu', 'over-current trip')` (`from tester.TestUtil import StationHealth`).
+
+**Downtime reason.** Declare the reasons in `duts.json` to have the station ask why it was down:
+
+```jsonc
+"downtime_reasons": ["Power loss", "Instrument fault", "Planned maintenance", "Other"]
+```
+
+An empty list uses the built-in reasons; without the key the station never asks. The dashboard then asks after an **unclean shutdown** (the process ended without the normal shutdown: a marker file next to the database, `.<db file>.running`, is still there at start-up) and when the station **leaves setup mode**, with the time it was down. Any logged-in operator picks a reason with an optional note, or skips; the answer is a `downtime_reason` maintenance log entry (category = reason, with since, until and duration), synced upstream. REST: `POST /api/health/downtime` `{reason, note}` or `{dismiss: true}`; the open question is in `state.tester.downtime_prompt`. The list is edited in the DUT Editor under **Calibrations & self-tests**. An unclean shutdown is shown on the Health panel whether or not the question is on.
+
 ### Retry on failure
 
 Tests, suites and programs can be retried automatically when they end in `FAIL` or `ERROR`. `retry` is the number of **extra** attempts; `retry_delay` (seconds, optional) waits between attempts:

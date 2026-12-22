@@ -318,3 +318,7 @@ class TestDialog(metaclass=Singleton):
                 "timeout": self.timeout,
                 "progress": progress,
             }
+
+
+# Station health (instrument errors, exceptions) for drivers and test code
+from .StationHealth import InstrumentError, StationHealth  # noqa: E402,F401

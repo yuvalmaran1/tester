@@ -2,6 +2,7 @@
 import * as React from 'react';
 import { socket } from '../socket';
 import UpstreamSyncPanel from '../components/UpstreamSyncPanel';
+import HealthPanel from '../components/HealthPanel';
 
 const FIELD = ({ label, children }) => (
     <div style={{ marginBottom: '0.75rem' }}>
@@ -367,6 +368,8 @@ export default function AdminPage() {
                     onChangePassword={handleChangePassword}
                 />
             ))}
+
+            <HealthPanel />
 
             <UpstreamSyncPanel />
 

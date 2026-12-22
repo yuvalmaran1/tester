@@ -146,6 +146,8 @@ class TesterIf:
         self.get_calibrations_handler = None
         self.get_calibration_results_handler = None
         self.get_maintenance_log_handler = None
+        self.get_health_handler = None
+        self.downtime_handler = None
         self.add_maintenance_entry_handler = None
         self.report_fault_handler = None
         self.resolve_fault_handler = None
@@ -248,6 +250,8 @@ class TesterIf:
         self._add_endpoint(endpoint='/api/maintenance/faults/<fault_id>/resolve', endpoint_name='/api/maintenance/faults/resolve', methods=['POST'], handler=self._resolve_fault_endpoint)
         self._add_endpoint(endpoint='/api/maintenance/report.pdf', endpoint_name='/api/maintenance/report', methods=['GET'], handler=self._maintenance_report_endpoint)
         self._add_endpoint(endpoint='/api/app/shutdown', endpoint_name='/api/app/shutdown', methods=['POST'], handler=self._shutdown_app_endpoint)
+        self._add_endpoint(endpoint='/api/health', endpoint_name='/api/health', methods=['GET'], handler=self._get_health_endpoint)
+        self._add_endpoint(endpoint='/api/health/downtime', endpoint_name='/api/health/downtime', methods=['POST'], handler=self._downtime_endpoint)
 
     def _add_endpoint(self, endpoint=None, endpoint_name=None, handler=None, methods=None):
         self.app.add_url_rule(endpoint, endpoint_name, EndpointAction(handler), methods=methods)
@@ -419,6 +423,18 @@ class TesterIf:
             return self._json_response({"error": "Not configured"}, 503)
         body = request.get_json(silent=True) or {}
         payload, status = self.shutdown_app_handler(body)
+        return self._json_response(payload, status)
+
+    def _get_health_endpoint(self):
+        if not self.get_health_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        payload, status = self.get_health_handler()
+        return self._json_response(payload, status)
+
+    def _downtime_endpoint(self):
+        if not self.downtime_handler:
+            return self._json_response({"error": "Not configured"}, 503)
+        payload, status = self.downtime_handler(request.get_json(silent=True) or {})
         return self._json_response(payload, status)
 
     def _read_manual_control_endpoint(self, control_id):

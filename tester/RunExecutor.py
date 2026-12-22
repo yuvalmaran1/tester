@@ -82,6 +82,7 @@ class RunExecutorMixin:
             test_case.result.comment = str(exc)
             test_case.result.result = TestResult.TestEval.ERROR
             self.logger.error(f"Test '{test_case.config.name}' escaped execution protection: {exc}")
+            self.record_exception('test', f"{type(exc).__name__}: {exc}")
         self._apply_reference_check(test_case)
 
     @staticmethod
@@ -372,6 +373,7 @@ class RunExecutorMixin:
             self._run_impl()
         except BaseException as exc:
             self.logger.error(f"Unhandled run exception: {exc}")
+            self.record_exception('run', f"{type(exc).__name__}: {exc}")
             if self.test_run and self.test_run.start_date:
                 if self.test_run.end_date is None:
                     self.test_run.end()
@@ -397,6 +399,10 @@ class RunExecutorMixin:
                 self.refresh_calibrations(emit=False)
             except Exception as cal_exc:
                 self.logger.error(f"Failed to re-evaluate calibrations: {cal_exc}")
+            try:
+                self._sample_health_gauges()
+            except Exception:
+                pass
             try:
                 self._update_tester()
             except Exception as state_exc:

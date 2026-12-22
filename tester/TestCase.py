@@ -37,6 +37,9 @@ class TestCase(ABC):
         except Exception as e:
             self.set_comment(str(e))
             self.result.result = TestResult.TestEval.ERROR
+            from .StationHealth import InstrumentError, StationHealth
+            if isinstance(e, InstrumentError):
+                StationHealth().instrument_error(e.instrument, e.detail or str(e))
             tb_sum = traceback.extract_tb(e.__traceback__)[-1]
             trace = f"Exception on: {tb_sum.filename}, line {tb_sum.lineno}, '{tb_sum.line}'"
             TestLogger().error(f'{self.config.name} exception: {str(e)}')

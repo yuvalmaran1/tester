@@ -13,5 +13,6 @@ from .StationConfig import StationConfig
 from .ManualControl import ManualControl, manual_action, manual_console, manual_reading
 from .Calibration import CalibrationRequiredError
 from .ReferenceUnits import ReferenceUnitError
+from .StationHealth import InstrumentError, StationHealth
 from .TestUtil import Calibrations, RunMetadata
 from .database import DatabaseFactory, DatabaseInterface, SQLiteDatabase, PostgreSQLDatabase

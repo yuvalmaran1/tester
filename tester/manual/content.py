@@ -118,6 +118,10 @@ When an instrument or the fixture is faulty, report it so nobody tests with it:
 5. Press **Report fault**.
 
 The Dashboard then shows the fault in red and refuses the affected runs. When the instrument is repaired or replaced, enter what was done next to the fault and press **Resolve**. If a calibration or self-test was linked, run it again: the blocked tests are released once it passes. Both the report and the resolution stay in the maintenance log.
+
+## Why was the station down?
+
+On some testers the Dashboard asks why the station was down: after the tester did not shut down normally (for example a power cut or a crash), and when the station comes back from *setup required*. Pick the reason from the list, add a note if it helps, and press **Save**. If you do not know, press **Skip**. Either way the answer goes to the maintenance log, with how long the station was down.
 """
 
 RESULTS = """\
@@ -187,6 +191,10 @@ When a run is blocked because a required calibration is not valid, an administra
 ## Manual controls
 
 Administrators see a **Manual Control** section in the side bar for directly operating bench instruments (such as power supplies, debug probes, or DUT consoles) when no automated run is in progress.
+
+## Station health
+
+The **Station Health** section of the Admin Panel shows free disk space on the data drive, the database size and schema version, the last database backup, unhandled software exceptions, and instrument communication errors, today and for each of the last 7 days, with the last error of each instrument. Warnings at the top point out low disk space, a missing or old backup, and errors today. **Download backup** (under *Database Operations*) is recorded as the station's last backup.
 
 ## Clearing the database
 
