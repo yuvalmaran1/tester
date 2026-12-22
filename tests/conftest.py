@@ -4,6 +4,7 @@ Puts ``tests/`` on sys.path so that ``fixtures.fast_tests`` is importable
 by the duts.json data that is written into tmp_path for each integration test.
 """
 import sys
+import base64
 import json
 import uuid
 import pytest
@@ -256,6 +257,13 @@ DUTS_SN_GENERATOR = {
 # ---------------------------------------------------------------------------
 # Factory fixture: build a MinimalTester from arbitrary duts data
 # ---------------------------------------------------------------------------
+
+def login_client(client, username="admin", password="admin"):
+    """Make an HTTP test client send an operator's credentials, as a REST client does."""
+    token = base64.b64encode(f"{username}:{password}".encode()).decode()
+    client.environ_base["HTTP_AUTHORIZATION"] = f"Basic {token}"
+    return client
+
 
 @pytest.fixture
 def make_tester(tmp_path):

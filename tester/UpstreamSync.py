@@ -47,6 +47,15 @@ def build_postgres_url(station_config) -> str:
     return f"postgresql://{auth}{host}:{port}/{quote(database, safe='')}"
 
 
+def _same_run(local: tuple[str, str], upstream: tuple[str, str] | None) -> bool:
+    """Whether a ledger entry's upstream run is this local run; both are ``(run_uuid, start_date)``."""
+    if upstream is None:
+        return True         # deleted upstream on purpose: do not send it again
+    if local[0] and upstream[0]:
+        return local[0] == upstream[0]
+    return local[1] == upstream[1]
+
+
 def ensure_postgres_database(station_config) -> bool:
     """Create the configured PostgreSQL database if it does not exist yet.
 
@@ -125,15 +134,41 @@ class _PostgresUpstreamAdapter:
         finally:
             self._db._return_connection(conn)
 
+    def synced_run_keys(self, station_id: str) -> dict[int, tuple[str, str] | None]:
+        """``{local run_id: (run_uuid, start_date)}`` of the runs the ledger lists for *station_id*.
+
+        The value is None when the run was deleted upstream after it was synced.
+        """
+        conn = self._db._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    f"SELECT l.source_id, r.run_id, r.run_uuid, r.start_date FROM {self.LEDGER_TABLE} l "
+                    f"LEFT JOIN {self._db.RUNS_TABLE} r ON r.run_id = l.upstream_id "
+                    "WHERE l.source_station_id = %s AND l.entity_type = 'run'", (station_id,))
+                return {int(r[0]): (r[2] or '', r[3] or '') if r[1] is not None else None
+                        for r in cursor.fetchall()}
+        finally:
+            self._db._return_connection(conn)
+
     def push_run(self, station_id: str, local_run_id: int, run) -> int | None:
-        """Insert *run* and all its results under a new upstream ``run_id``; returns it or None if already synced."""
-        if self.has_synced(station_id, "run", local_run_id):
-            return None
-        # Already upstream under its run_uuid (e.g. the local ledger was lost or the
-        # local DB restored from a backup): link it instead of inserting a duplicate.
-        existing = self._db.find_run_by_uuid(getattr(run, 'run_uuid', '') or '')
+        """Insert *run* and all its results under a new upstream ``run_id``; returns it or None if already synced.
+
+        A run is recognised by its ``run_uuid``. The ledger alone is not enough: before run ids
+        were kept across "Clear Database", a new run could get the id of an older, synced one.
+        """
+        run_uuid = getattr(run, 'run_uuid', '') or ''
+        existing = self._db.find_run_by_uuid(run_uuid)
         if existing is not None:
+            # An earlier sync may have been cut off between the run and its last result
+            if self._db.count_results(existing) < len(run.test_results):
+                self._db.delete_results(existing)
+                for res in run.test_results:
+                    self._db.append_result(res, existing)
             self._record_ledger(station_id, "run", local_run_id, existing)
+            return None
+        if self.has_synced(station_id, "run", local_run_id) and _same_run(
+                (run_uuid, str(run.start_date)), self.synced_run_keys(station_id).get(int(local_run_id))):
             return None
         upstream_run_id = self._db.create_run(run)
         for res in run.test_results:
@@ -180,7 +215,8 @@ class _PostgresUpstreamAdapter:
                 cursor.execute(
                     f"INSERT INTO {self.LEDGER_TABLE} "
                     "(source_station_id, entity_type, source_id, upstream_id, synced_at) "
-                    "VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                    "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (source_station_id, entity_type, source_id) "
+                    "DO UPDATE SET upstream_id = EXCLUDED.upstream_id, synced_at = EXCLUDED.synced_at",
                     (station_id, entity_type, int(source_id), int(upstream_id), ts),
                 )
                 conn.commit()
@@ -216,6 +252,7 @@ class UpstreamSyncManager:
         self._last_sync_at = ""
         self._last_error = ""
         self._last_result: dict[str, Any] = {}
+        self._runs_rechecked = False    # see _missed_run_ids
         self._upstream_schema: dict[str, Any] | None = None   # schema_status() of the upstream DB at the last sync
 
     @property
@@ -230,6 +267,7 @@ class UpstreamSyncManager:
         self.stop()
         self._station_config = station_config
         self._station_id = station_id
+        self._runs_rechecked = False
         self._stopped.clear()
         self.start_background()
 
@@ -339,6 +377,24 @@ class UpstreamSyncManager:
                     except Exception:
                         pass
 
+    def _missed_run_ids(self, upstream, cursor: int) -> list[int]:
+        """Completed runs at or before the sync cursor that the upstream database does not have.
+
+        Earlier versions skipped runs whose id was reused after "Clear Database", and runs that
+        ended UNKNOWN (info-only). Checked on the first sync after start-up. An upstream with no
+        ledger for this station is a new one, and is not filled with the whole history.
+        """
+        if cursor <= 0 or not hasattr(upstream, "synced_run_keys"):
+            return []
+        synced = upstream.synced_run_keys(self._station_id)
+        if not synced:
+            return []
+        missed = [rid for rid, run_uuid, start in self._local_db.db.list_completed_run_keys()
+                  if rid <= cursor and not (rid in synced and _same_run((run_uuid, start), synced[rid]))]
+        if missed:
+            LOGGER.warning(f"{len(missed)} earlier run(s) are missing upstream; sending them now")
+        return missed
+
     def sync_now(self) -> dict[str, Any]:
         """Synchronize all new completed runs, config history, and station lock upstream."""
         if not self._is_sqlite_local:
@@ -368,7 +424,13 @@ class UpstreamSyncManager:
                 # 1. Sync completed runs (each gets a new globally unique run_id upstream)
                 run_cursor = local.get_sync_cursor("run")
                 last_run_id = run_cursor["last_synced_id"]
-                for local_run_id in local.list_completed_run_ids_after(last_run_id):
+                max_run_id = local.max_run_id()
+                if last_run_id > max_run_id:        # the database was cleared or replaced
+                    last_run_id = max_run_id
+                    self._runs_rechecked = False
+                    local.set_sync_cursor("run", last_run_id)
+                missed = [] if self._runs_rechecked else self._missed_run_ids(upstream, last_run_id)
+                for local_run_id in missed + local.list_completed_run_ids_after(last_run_id):
                     run_obj = self._local_db.get_run(local_run_id)
                     if not run_obj.station_id:
                         run_obj.station_id = self._station_id
@@ -378,8 +440,9 @@ class UpstreamSyncManager:
                         runs_pushed += 1
                     else:
                         runs_skipped += 1
-                    last_run_id = local_run_id
+                    last_run_id = max(last_run_id, local_run_id)
                     local.set_sync_cursor("run", last_run_id)
+                self._runs_rechecked = True
 
                 # 2. Sync config & drift audit history
                 hist_cursor = local.get_sync_cursor("config_history")

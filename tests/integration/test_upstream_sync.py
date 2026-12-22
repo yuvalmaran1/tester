@@ -7,6 +7,7 @@ from tester.Operator import hash_password
 from tester.StationConfig import StationConfig
 from tester.UpstreamSync import UpstreamSyncManager, build_postgres_url
 from tester.database.sqlite_db import SQLiteDatabase
+from tests.conftest import login_client
 
 
 class _FakeUpstreamAdapter:
@@ -67,10 +68,10 @@ def test_admin_db_backup_download_endpoint(make_tester, tmp_path):
     client = tester.interface.app.test_client()
 
     tester.db.add_operator("op1", "Operator One", hash_password("secret"), "operator")
-    tester._login_handler({"username": "op1", "password": "secret"})
+    login_client(client, "op1", "secret")
     assert client.get("/api/admin/db-backup").status_code == 403
 
-    tester._login_handler({"username": "admin", "password": "admin"})
+    login_client(client)
     resp = client.get("/api/admin/db-backup")
     assert resp.status_code == 200
     assert resp.data.startswith(b"SQLite format 3\x00")

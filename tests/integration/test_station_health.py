@@ -12,7 +12,7 @@ from tester.Maintenance import build_log
 from tester.StationHealth import (DEFAULT_DOWNTIME_REASONS, InstrumentError, StationHealth, TRIGGER_SETUP,
                                   TRIGGER_UNCLEAN, parse_downtime_reasons)
 from tester.TestResult import TestResult
-from tests.conftest import DUTS_STANDARD
+from tests.conftest import DUTS_STANDARD, login_client
 
 E = TestResult.TestEval
 
@@ -127,7 +127,7 @@ def test_rest_health_is_admin_only(make_tester):
     t = make_tester(_duts(), require_login=True)
     client = t.interface.app.test_client()
     assert client.get("/api/health").status_code == 403
-    t.current_operator = {"username": "admin", "role": "admin", "id": 1}
+    login_client(client)
     resp = client.get("/api/health")
     assert resp.status_code == 200 and "disk" in json.loads(resp.data)
 

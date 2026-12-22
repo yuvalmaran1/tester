@@ -217,10 +217,10 @@ def test_reload_picks_up_new_reference_units(make_tester):
 
 def test_rest_run_on_unregistered_unit_is_400(make_tester):
     t = make_tester(_duts())
-    t.serial_number = "SN-123"
     client = t.interface.app.test_client()
-    resp = client.post("/req/", json={"cmd": "run", "dut": "Board", "program": "Verify", "attr": {}})
-    assert resp.status_code == 400 and b"not a registered reference unit" in resp.data
+    resp = client.post("/req/", json={"cmd": "run", "dut": "Board", "program": "Verify", "attr": {}, "serial_number": "SN-123"})
+    # the serial in the message proves that the one sent was the one checked
+    assert resp.status_code == 400 and b"'SN-123' is not a registered reference unit" in resp.data
     assert not t.running
 
 

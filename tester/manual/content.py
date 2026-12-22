@@ -29,6 +29,8 @@ The web interface opens in the browser automatically once the tester is up. Use 
 LOGIN = """\
 # Logging in
 
+Your login applies to the browser you are using. Another browser or PC connected to the same tester asks for its own login.
+
 When the interface opens, log in with the user name and password you received from your administrator. Your name is shown at the bottom of the side bar and is recorded with every test run.
 
 Use **Log out** in the side bar when you leave the station. The next operator must log in before tests can be run.

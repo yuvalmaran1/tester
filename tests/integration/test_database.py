@@ -438,4 +438,4 @@ def test_clear_runs_deletes_runs_and_results_but_keeps_operators(db, tmp_path):
     assert [op['username'] for op in db.list_operators()] == ['admin']
     with sqlite3.connect(str(tmp_path / "test.db")) as con:
         assert con.execute("SELECT COUNT(*) FROM results").fetchone()[0] == 0
-    assert db.create_run(_run()) == 1
+    assert db.create_run(_run()) == run_id + 1       # ids are never reused (sync ledger, faults)

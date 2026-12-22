@@ -162,10 +162,25 @@ The following fields are automatically recorded with every test run for ISO 9001
 - **Run kind** (`runs.run_kind`): the program's `kind` in `duts.json` — `production` (default), `calibration`, `self_test` or `verification` (`tester/TestProgram.py` `RUN_KINDS`; frontend copy in `tester-frontend/app/runKinds.js`). Legacy rows with no value read as `production`. Shown on Results/Tests (filter: `kinds` query param) and in reports; synced upstream unchanged. Maintenance kinds hide the serial input unless the program sets `require_serial_number: true` (`TestProgram.needs_serial_input`).
 - **Run identity and time** (`runs.run_uuid`, `runs.started_at`, `runs.ended_at`): `TestRun.start()` sets a uuid4 and ISO 8601 local time with UTC offset (`TestRun.iso_local`); `end()` sets `ended_at`. Same uuid locally and upstream; `_PostgresUpstreamAdapter.push_run` links a run already upstream by `run_uuid` (`db.find_run_by_uuid`) instead of inserting a duplicate. Legacy rows read as ''. Reports show the offset next to the start time (`TestReport._utc_offset_label`). `start_date`/`end_date` stay naive local text — don't change their format, many readers parse it.
 - **Stop reason** (`runs.abort_reason`, `runs.aborted_by`): "Stopped by operator" + operator name, "Aborted by test '<name>': <AbortRunException message>", "Stopped after '<name>' failed (abortonfailure)", or "Unhandled exception: …". Empty when the run completed.
+- **Interrupted runs**: `Tester._finalize_interrupted_runs()` (start-up) → `db.finalize_interrupted_runs(station_id)` closes this station's runs with no `end_date` as ABORTED (`INTERRUPTED_REASON`). `TestRun.end_date` is None while a run is in progress, so readers must allow for it.
 
 New run columns go in `DatabaseInterface.RUN_TRACE_COLS` (auto-migrated in both backends); those that change during a run also go in `RUN_END_TRACE_COLS` so `update_run_end()` rewrites them. Also add them to `RUNS_COLS_DEF` / `RUNS_COLS` in both backends.
 
 **Schema version** (`schema_version` table, one row): `DatabaseInterface.SCHEMA_VERSION`. Bump it for every table/column/index change and add a row to the history in `doc/DATABASE_SETUP.md` ("Schema Reference"), which documents the tables for upstream readers (the fleet monitor). `_schema_version_to_store()` never lowers a newer stored version (an older station keeps working; `schema_status()` → `newer`; PostgreSQL uses `GREATEST`). Indexes: `DatabaseInterface.INDEXES` (created only when their columns exist). Upstream state from the last sync: `UpstreamSyncManager.status()['upstream_schema']`. PostgreSQL tests in `tests/integration/test_fleet_readiness.py` run when `TESTER_TEST_PG_URL` points at a scratch DB (its public schema is dropped).
+
+## Sync and run ids
+
+- Run ids are never reused (`clear_runs()` keeps the id sequence in both backends): the sync ledger, faults and the maintenance log refer to them.
+- `_PostgresUpstreamAdapter.push_run` recognises a run by `run_uuid`, and a ledger entry only counts when it is the same run (`_same_run`). A run that is upstream with fewer results than locally was cut off and gets its results again. `UpstreamSyncManager._missed_run_ids()` re-checks earlier runs on the first sync after start-up.
+
+## Logins and access
+
+- `tester/Sessions.py`: one login per browser, keyed by the `tester_session` cookie (set by `TesterIf._begin_session` / `_send_session_cookie`). REST clients use HTTP Basic credentials per request.
+- `Tester.current_operator` is a property: the requesting session inside a request, whoever started the run in the run thread, the embedding code's operator elsewhere. With `require_login=False` it is always admin. Never cache it in shared state.
+- `self.state` is built once for the station. `emit_event` / `reply_event` pass `TesterIf.PERSONAL_EVENTS` through `Tester._personalise()` for each receiver; put anything that depends on the operator there. Answers to one browser (login result, operator list, configuration) use `reply_event`, never `emit_event`.
+- New endpoints that return runs, results or station data: `_add_endpoint(..., login=True)` (401), or check `_is_authenticated()` / `_is_admin()` in the handler.
+- REST runs take their serial from `_set_rest_serial()`, which refuses rather than invents one.
+- Tests: `login_client(client, user, password)` in `conftest.py` for HTTP, `Browser` in `tests/integration/test_access.py` for cookie + socket. Calling `t._login_handler()` directly logs in the embedding code only, not HTTP clients. Test a feature through the interface its users have, and assert on the stored run.
 
 ## Calibrations, self-tests and verifications
 

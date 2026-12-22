@@ -756,6 +756,7 @@ def test_sn_generator_serial_stored_in_db(make_tester):
 def _capture_events(t):
     events = []
     t.interface.emit_event = lambda name, data=None, *a, **kw: events.append((name, data))
+    t.interface.reply_event = t.interface.emit_event
     return events
 
 

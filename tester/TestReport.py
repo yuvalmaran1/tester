@@ -2093,7 +2093,7 @@ html[data-theme="dark"] .company-logo{background:rgba(255,255,255,0.95);padding:
                 fw_ver = 'N/A'
 
         tester_ver = self.run.tester_ver if self.run.tester_ver else 'N/A'
-        generated  = self.run.end_date.strftime('%d %b %Y, %H:%M')
+        generated  = self.run.end_date.strftime('%d %b %Y, %H:%M') if self.run.end_date else 'run in progress'
         serial_number = getattr(self.run, 'serial_number', '') or '—'
         config_hash = getattr(self.run, 'config_hash', '') or '—'
         config_hash_display = (config_hash[:16] + '…') if len(config_hash) > 16 else config_hash

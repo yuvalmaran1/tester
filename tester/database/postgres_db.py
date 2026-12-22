@@ -187,6 +187,44 @@ class PostgreSQLDatabase(DatabaseInterface):
         finally:
             self._return_connection(conn)
 
+    def finalize_interrupted_runs(self, station_id: str) -> list:
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    f"SELECT r.run_id, r.start_date, r.started_at, (SELECT MAX(date) FROM {self.RESULT_TABLE} "
+                    "WHERE run_id = r.run_id AND date NOT IN ('None', '')) "
+                    f"FROM {self.RUNS_TABLE} r WHERE r.station_id = %s "
+                    "AND (r.end_date IS NULL OR r.end_date IN ('None', '')) ORDER BY r.run_id", (station_id,))
+                rows = cursor.fetchall()
+                for run_id, start, started_at, last in rows:
+                    end, ended_at = self._interrupted_end(start, last, started_at)
+                    cursor.execute(f"UPDATE {self.RUNS_TABLE} SET end_date = %s, ended_at = %s, result = 'ABORTED', "
+                                   "abort_reason = %s WHERE run_id = %s",
+                                   (end, ended_at, self.INTERRUPTED_REASON, run_id))
+                conn.commit()
+        finally:
+            self._return_connection(conn)
+        return [int(r[0]) for r in rows]
+
+    def count_results(self, run_id: int) -> int:
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(f'SELECT COUNT(*) FROM {self.RESULT_TABLE} WHERE run_id = %s', (run_id,))
+                return int(cursor.fetchone()[0])
+        finally:
+            self._return_connection(conn)
+
+    def delete_results(self, run_id: int) -> None:
+        conn = self._get_connection()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(f'DELETE FROM {self.RESULT_TABLE} WHERE run_id = %s', (run_id,))
+                conn.commit()
+        finally:
+            self._return_connection(conn)
+
     def _health_upsert(self, station_id, day, metric, item, value, add: bool) -> None:
         conn = self._get_connection()
         try:
@@ -529,7 +567,7 @@ class PostgreSQLDatabase(DatabaseInterface):
         conn = self._get_connection()
         try:
             with conn.cursor() as cursor:
-                cursor.execute(f'TRUNCATE {self.RESULT_TABLE}, {self.RUNS_TABLE} RESTART IDENTITY')
+                cursor.execute(f'TRUNCATE {self.RESULT_TABLE}, {self.RUNS_TABLE} CONTINUE IDENTITY')
                 conn.commit()
         finally:
             self._return_connection(conn)

@@ -7,6 +7,7 @@ import pytest
 
 from tester.Operator import hash_password
 from tester.TestReport import TestReport
+from tests.conftest import login_client
 
 
 def test_station_lock_lifecycle_drift_deduplication_and_reports(make_tester, tmp_path):
@@ -17,6 +18,7 @@ def test_station_lock_lifecycle_drift_deduplication_and_reports(make_tester, tmp
     # Create a non-admin operator and log in as operator
     tester.db.add_operator("op1", "Operator One", hash_password("secret"), "operator")
     tester._login_handler({"username": "op1", "password": "secret"})
+    login_client(client, "op1", "secret")
 
     # Fresh station is unlocked; non-admin can read lock status but cannot lock/unlock/view history
     resp = client.get("/api/station/lock")
@@ -41,6 +43,7 @@ def test_station_lock_lifecycle_drift_deduplication_and_reports(make_tester, tmp
 
     # Log in as admin and lock the station
     tester._login_handler({"username": "admin", "password": "admin"})
+    login_client(client)
     resp = client.post("/api/station/lock", json={"note": "Qualified Rev B"})
     assert resp.status_code == 200
     lock_body = resp.get_json()
@@ -125,6 +128,7 @@ def test_shutdown_endpoint_auth_and_running_guard(make_tester, monkeypatch):
     assert client.post("/api/app/shutdown", json={}).status_code == 403
 
     tester._login_handler({"username": "admin", "password": "admin"})
+    login_client(client)
 
     # Running without force -> 409
     tester.running = True
@@ -144,7 +148,13 @@ def test_shutdown_endpoint_auth_and_running_guard(make_tester, monkeypatch):
             self.daemon = False
 
         def start(self):
-            self.fn()
+            # Only the shutdown timer fires at once. The patch is global, and a periodic timer of
+            # another tester that fired at once would schedule itself again for ever.
+            if self.fn is tester._perform_process_exit:
+                self.fn()
+
+        def cancel(self):
+            pass
 
     monkeypatch.setattr("threading.Timer", _FakeTimer)
     resp = client.post("/api/app/shutdown", json={})

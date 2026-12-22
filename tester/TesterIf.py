@@ -7,6 +7,7 @@ import pathlib
 import pyjson5 as json
 import threading
 from time import sleep
+from .Sessions import COOKIE_NAME, SessionStore
 from .TestLogger import TestLogger
 from logging import StreamHandler
 
@@ -87,6 +88,13 @@ class TesterIf:
         self.app.config['EXPLAIN_TEMPLATE_LOADING'] = True
 
         self.sio = SocketIO(self.app, async_mode='threading')
+        self.sessions = SessionStore()
+        self._clients: dict[str, str] = {}      # Socket.IO sid -> session key
+        self._clients_lock = threading.Lock()
+        self.personalise_handler = None         # (event, payload, operator) -> payload or None (do not send)
+        self.is_authenticated_handler = None
+        self.app.before_request(self._begin_session)
+        self.app.after_request(self._send_session_cookie)
         self.connect_handler = None
         self.disconnect_handler = None
         self.start_run_handler = None
@@ -216,17 +224,17 @@ class TesterIf:
         self._add_endpoint(endpoint='/dut_image', endpoint_name='/dut_image', handler=self._get_dut_image_handler)
         self._add_endpoint(endpoint='/company_logo', endpoint_name='/company_logo', handler=self._get_company_logo_handler)
         self._add_endpoint(endpoint='/manual', endpoint_name='/manual', handler=self._get_manual_handler)
-        self._add_endpoint(endpoint='/get_report', endpoint_name='/get_report', handler=self._get_report_handler)
-        self._add_endpoint(endpoint='/get_report_pdf', endpoint_name='/get_report_pdf', handler=self._get_pdf_report_handler)
-        self._add_endpoint(endpoint='/get_runs', endpoint_name='/get_runs', handler=self._get_runs_handler)
-        self._add_endpoint(endpoint='/generate_report/<id>', endpoint_name='/generate_report/<id>', handler=self._generate_report_handler)
-        self._add_endpoint(endpoint='/generate_report_pdf/<id>', endpoint_name='/generate_report_pdf/<id>', handler=self._generate_pdf_report_handler)
-        self._add_endpoint(endpoint='/show_report/<id>', endpoint_name='/show_report/<id>', handler=self._show_report_handler)
-        self._add_endpoint(endpoint='/get_available_tests', endpoint_name='/get_available_tests', handler=self._get_available_tests_handler)
-        self._add_endpoint(endpoint='/get_available_programs', endpoint_name='/get_available_programs', handler=self._get_available_programs_handler)
-        self._add_endpoint(endpoint='/get_available_duts', endpoint_name='/get_available_duts', handler=self._get_available_duts_handler)
-        self._add_endpoint(endpoint='/get_available_stations', endpoint_name='/get_available_stations', handler=self._get_available_stations_handler)
-        self._add_endpoint(endpoint='/query_test_results', endpoint_name='/query_test_results', handler=self._query_test_results_handler)
+        self._add_endpoint(endpoint='/get_report', endpoint_name='/get_report', handler=self._get_report_handler, login=True)
+        self._add_endpoint(endpoint='/get_report_pdf', endpoint_name='/get_report_pdf', handler=self._get_pdf_report_handler, login=True)
+        self._add_endpoint(endpoint='/get_runs', endpoint_name='/get_runs', handler=self._get_runs_handler, login=True)
+        self._add_endpoint(endpoint='/generate_report/<id>', endpoint_name='/generate_report/<id>', handler=self._generate_report_handler, login=True)
+        self._add_endpoint(endpoint='/generate_report_pdf/<id>', endpoint_name='/generate_report_pdf/<id>', handler=self._generate_pdf_report_handler, login=True)
+        self._add_endpoint(endpoint='/show_report/<id>', endpoint_name='/show_report/<id>', handler=self._show_report_handler, login=True)
+        self._add_endpoint(endpoint='/get_available_tests', endpoint_name='/get_available_tests', handler=self._get_available_tests_handler, login=True)
+        self._add_endpoint(endpoint='/get_available_programs', endpoint_name='/get_available_programs', handler=self._get_available_programs_handler, login=True)
+        self._add_endpoint(endpoint='/get_available_duts', endpoint_name='/get_available_duts', handler=self._get_available_duts_handler, login=True)
+        self._add_endpoint(endpoint='/get_available_stations', endpoint_name='/get_available_stations', handler=self._get_available_stations_handler, login=True)
+        self._add_endpoint(endpoint='/query_test_results', endpoint_name='/query_test_results', handler=self._query_test_results_handler, login=True)
         self._add_endpoint(endpoint='/req/', endpoint_name='/req/', methods = ['GET', 'POST'], handler=self._request_handler)
         self._add_endpoint(endpoint='/api/controls', endpoint_name='/api/controls', methods=['GET'], handler=self._list_manual_controls_endpoint)
         self._add_endpoint(endpoint='/api/controls/<control_id>', endpoint_name='/api/controls/<control_id>', methods=['GET'], handler=self._get_manual_control_endpoint)
@@ -242,8 +250,8 @@ class TesterIf:
         self._add_endpoint(endpoint='/api/station/sync', endpoint_name='/api/station/sync_post', methods=['POST'], handler=self._trigger_sync_endpoint)
         self._add_endpoint(endpoint='/api/station/sync/init', endpoint_name='/api/station/sync_init', methods=['POST'], handler=self._init_upstream_endpoint)
         self._add_endpoint(endpoint='/api/admin/db-backup', endpoint_name='/api/admin/db-backup', methods=['GET'], handler=self._download_db_backup_endpoint)
-        self._add_endpoint(endpoint='/api/calibrations', endpoint_name='/api/calibrations', methods=['GET'], handler=self._get_calibrations_endpoint)
-        self._add_endpoint(endpoint='/api/calibrations/<cal_id>/results', endpoint_name='/api/calibrations/results', methods=['GET'], handler=self._get_calibration_results_endpoint)
+        self._add_endpoint(endpoint='/api/calibrations', endpoint_name='/api/calibrations', methods=['GET'], handler=self._get_calibrations_endpoint, login=True)
+        self._add_endpoint(endpoint='/api/calibrations/<cal_id>/results', endpoint_name='/api/calibrations/results', methods=['GET'], handler=self._get_calibration_results_endpoint, login=True)
         self._add_endpoint(endpoint='/api/maintenance/log', endpoint_name='/api/maintenance/log', methods=['GET'], handler=self._get_maintenance_log_endpoint)
         self._add_endpoint(endpoint='/api/maintenance/entries', endpoint_name='/api/maintenance/entries', methods=['POST'], handler=self._add_maintenance_entry_endpoint)
         self._add_endpoint(endpoint='/api/maintenance/faults', endpoint_name='/api/maintenance/faults', methods=['POST'], handler=self._report_fault_endpoint)
@@ -253,19 +261,66 @@ class TesterIf:
         self._add_endpoint(endpoint='/api/health', endpoint_name='/api/health', methods=['GET'], handler=self._get_health_endpoint)
         self._add_endpoint(endpoint='/api/health/downtime', endpoint_name='/api/health/downtime', methods=['POST'], handler=self._downtime_endpoint)
 
-    def _add_endpoint(self, endpoint=None, endpoint_name=None, handler=None, methods=None):
-        self.app.add_url_rule(endpoint, endpoint_name, EndpointAction(handler), methods=methods)
+    def _add_endpoint(self, endpoint=None, endpoint_name=None, handler=None, methods=None, login=False):
+        """Register *endpoint*; with ``login`` it answers 401 unless the caller is logged in."""
+        action = handler
+        if login:
+            def action(**kwargs):
+                if self.is_authenticated_handler and not self.is_authenticated_handler():
+                    return self._json_response({"error": "Authentication required"}, 401)
+                return handler(**kwargs)
+        self.app.add_url_rule(endpoint, endpoint_name, EndpointAction(action), methods=methods)
+
+    # ── sessions (one login per browser) ─────────────────────────────────────
+
+    def _begin_session(self):
+        token = request.cookies.get(COOKIE_NAME)
+        if not SessionStore.valid_token(token):
+            request.environ['tester.new_session'] = SessionStore.new_token()
+
+    def _send_session_cookie(self, response):
+        token = request.environ.get('tester.new_session')
+        if token:
+            response.set_cookie(COOKIE_NAME, token, httponly=True, samesite='Lax', secure=request.is_secure)
+        return response
+
+    def session_key(self) -> str | None:
+        """Key of the browser session of the request being handled (None outside a request)."""
+        if not has_request_context():
+            return None
+        token = request.cookies.get(COOKIE_NAME)
+        if SessionStore.valid_token(token):
+            return token
+        sid = getattr(request, 'sid', None)     # a socket whose page never got the cookie
+        return f'sid:{sid}' if sid else request.environ.get('tester.new_session')
 
     def register_request(self, req: str, handler):
         self.sio.on_event(req, handler=handler)
 
+    #: Events whose content depends on who receives them (see Tester._personalise).
+    PERSONAL_EVENTS = frozenset(('state', 'tester', 'run', 'run_item', 'log'))
+
     def emit_event(self, evt: str, payload: dict = None):
-        self.sio.emit(evt, payload)
+        if evt not in self.PERSONAL_EVENTS or self.personalise_handler is None:
+            self.sio.emit(evt, payload)
+            return
+        with self._clients_lock:
+            clients = list(self._clients.items())
+        by_session = {}
+        for sid, key in clients:
+            if key not in by_session:
+                by_session[key] = self.personalise_handler(evt, payload, self.sessions.get(key))
+            if by_session[key] is not None:
+                self.sio.emit(evt, by_session[key], to=sid)
 
     def reply_event(self, evt: str, payload: dict = None):
         """Emit only to the client whose Socket.IO event is being handled (broadcast outside a request)."""
         sid = getattr(request, 'sid', None) if has_request_context() else None
         if sid:
+            if evt in self.PERSONAL_EVENTS and self.personalise_handler is not None:
+                payload = self.personalise_handler(evt, payload, self.sessions.get(self.session_key()))
+                if payload is None:
+                    return
             self.sio.emit(evt, payload, to=sid)
         else:
             self.sio.emit(evt, payload)
@@ -533,8 +588,9 @@ class TesterIf:
 
     def _request_handler(self):
         if request.method == 'GET':
-            state = self.get_state_handler()
-            tester = state["tester"]
+            tester = self.get_state_handler()["tester"]
+            if self.personalise_handler is not None:
+                tester = self.personalise_handler(TesterRequest.Tester.value, tester)
             if tester.get("ready", True):
                 return Response(json.dumps(tester), mimetype="text/json")
             # 503 tells REST clients the tester cannot run tests; the body says why
@@ -632,10 +688,16 @@ class TesterIf:
         return Response(json.dumps([]), mimetype="text/json")
 
     def _connect_handler(self, event):
+        with self._clients_lock:
+            self._clients[request.sid] = self.session_key()
         if self.connect_handler:
             self.connect_handler()
 
-    def _disconnect_handler(self):
+    def _disconnect_handler(self, *_reason):
+        with self._clients_lock:
+            key = self._clients.pop(request.sid, None)
+        if key and key.startswith('sid:'):
+            self.sessions.set(key, None)
         if self.disconnect_handler:
             self.disconnect_handler()
 
@@ -662,7 +724,7 @@ class TesterIf:
     def _get_state_handler(self):
         if self.get_state_handler:
             state = self.get_state_handler()
-            self.emit_event(TesterRequest.State.value, state)
+            self.reply_event(TesterRequest.State.value, state)
 
     def _reload_handler(self):
         if self.reload_handler:

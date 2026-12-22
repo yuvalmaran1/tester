@@ -4,6 +4,7 @@ All test cases here complete instantly (no sleep) so that the test suite
 runs quickly.  They are referenced by name in duts.json fixtures written
 by conftest.py.
 """
+import threading
 import time
 
 from tester.TestResult import TestResult
@@ -141,3 +142,14 @@ class InstrumentFailTest(PassFailTestCase):
     def _execute(self, config: TestConfig, assets, run_data: dict):
         from tester.StationHealth import InstrumentError
         raise InstrumentError("dmm", "read timeout")
+
+
+class WaitForReleaseTest(PassFailTestCase):
+    """Sets ``started``, then waits until the test releases it: a run stopped at a known point."""
+    started = threading.Event()
+    release = threading.Event()
+
+    def _execute(self, config: TestConfig, assets, run_data: dict):
+        self.started.set()
+        self.release.wait(10)
+        return TestResult.TestEval.PASS

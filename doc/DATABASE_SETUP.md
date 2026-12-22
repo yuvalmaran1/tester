@@ -197,6 +197,8 @@ The `schema_version` table holds a single row (`id = 1`): `version` (integer), `
 
 Indexes: `idx_runs_run_uuid` (`runs.run_uuid`), `idx_runs_station_start` (`runs.station_id, start_date`), `idx_results_run_id` (`results.run_id`). On a large existing database the first start-up after upgrading builds them once, which can take a while.
 
+**Run ids** are never reused, also after **Clear Database**: the sync ledger, fault resolutions and the maintenance log refer to runs by id. On the first sync after start-up the station compares its runs with the upstream ledger and sends any that are missing, such as runs skipped by versions that did reuse ids. A new, empty upstream database only receives new runs. Every run that has ended is synced, including runs with only info-only tests (`UNKNOWN`) and interrupted ones (`ABORTED`).
+
 **Run identity and time.** `run_uuid` is a random UUID created when the run starts; it is the same in the local and upstream databases (the upstream `run_id` differs) and links a run to anything that refers to it from outside. Upstream sync links a run that is already upstream under its `run_uuid` instead of inserting it again (for example after the local DB was restored from a backup). `started_at` / `ended_at` are ISO 8601 with the station's UTC offset at that moment, e.g. `2026-12-21T15:04:05.123456+02:00`, so they stay correct across sites and daylight-saving changes. Runs recorded before schema version 1 have these three columns empty; for them only the local `start_date` / `end_date` are known.
 
 Analytic queries should never select `runs.log` or `runs.attachment`.

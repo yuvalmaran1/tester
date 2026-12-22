@@ -49,6 +49,16 @@ class TestRun:
         self.ended_at = ''            # end time, ISO 8601 with the station's UTC offset
 
     @staticmethod
+    def parse_db_date(text) -> datetime | None:
+        """A stored ``start_date`` / ``end_date``; None while the run has not ended ('None', '', NULL)."""
+        if isinstance(text, datetime):
+            return text
+        try:
+            return datetime.fromisoformat(str(text)) if text else None
+        except ValueError:
+            return None
+
+    @staticmethod
     def iso_local(dt: datetime) -> str:
         """*dt* (naive local time) as ISO 8601 with the station's UTC offset at that moment."""
         return dt.astimezone().isoformat(timespec='microseconds') if dt else ''
@@ -130,8 +140,8 @@ class TestRun:
         }
 
         run = TestRun(tester=tester, dut=dut, program=program)
-        run.start_date = datetime.strptime(d['start_date'], '%Y-%m-%d %H:%M:%S.%f')
-        run.end_date = datetime.strptime(d['end_date'], '%Y-%m-%d %H:%M:%S.%f')
+        run.start_date = TestRun.parse_db_date(d['start_date'])
+        run.end_date = TestRun.parse_db_date(d['end_date'])     # None: still running
         run.result = TestResult.TestEval[d['result']]
 
         for t in tests:

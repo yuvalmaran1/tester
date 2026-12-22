@@ -347,6 +347,7 @@ class RunExecutorMixin:
         self.aborted_by = ''
         self.failure_stop = None
 
+        self._run_operator = self.current_operator      # the run thread acts for whoever started it
         self.run_thread = Thread(target=self._run, daemon=True)
         self.run_thread.start()
 

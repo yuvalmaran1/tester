@@ -263,7 +263,7 @@ def test_override_requires_admin(make_tester):
 
 def test_rest_endpoints_and_run_refusal(tester):
     client = tester.interface.app.test_client()
-    resp = client.post("/req/", json={"cmd": "run", "dut": "Board", "program": "Production", "attr": {}})
+    resp = client.post("/req/", json={"cmd": "run", "dut": "Board", "program": "Production", "attr": {}, "serial_number": "SN-1"})
     assert resp.status_code == 403 and b"Run blocked: " in resp.data
 
     _run(tester, "DMM Cal", serial="")

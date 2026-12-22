@@ -207,6 +207,29 @@ class SQLiteDatabase(DatabaseInterface):
                 return None
         return int(row[0]) if row else None
 
+    def finalize_interrupted_runs(self, station_id: str) -> list:
+        with self._connect() as con:
+            rows = con.execute(
+                f"SELECT r.run_id, r.start_date, r.started_at, (SELECT MAX(date) FROM {self.RESULT_TABLE} "
+                "WHERE run_id = r.run_id AND date NOT IN ('None', '')) "
+                f"FROM {self.RUNS_TABLE} r WHERE r.station_id = ? "
+                "AND (r.end_date IS NULL OR r.end_date IN ('None', '')) ORDER BY r.run_id", (station_id,)).fetchall()
+            for run_id, start, started_at, last in rows:
+                end, ended_at = self._interrupted_end(start, last, started_at)
+                con.execute(f"UPDATE {self.RUNS_TABLE} SET end_date = ?, ended_at = ?, result = 'ABORTED', "
+                            "abort_reason = ? WHERE run_id = ?", (end, ended_at, self.INTERRUPTED_REASON, run_id))
+            con.commit()
+        return [int(r[0]) for r in rows]
+
+    def count_results(self, run_id: int) -> int:
+        with self._connect() as con:
+            return int(con.execute(f'SELECT COUNT(*) FROM {self.RESULT_TABLE} WHERE run_id = ?', (run_id,)).fetchone()[0])
+
+    def delete_results(self, run_id: int) -> None:
+        with self._connect() as con:
+            con.execute(f'DELETE FROM {self.RESULT_TABLE} WHERE run_id = ?', (run_id,))
+            con.commit()
+
     def health_add(self, station_id: str, day: str, metric: str, item: str, delta: float = 1) -> None:
         """Add *delta* to a daily health counter."""
         with self._connect() as con:
@@ -491,10 +514,8 @@ class SQLiteDatabase(DatabaseInterface):
             cursor = con.cursor()
             cursor.execute(f'DELETE FROM {self.RESULT_TABLE}')
             cursor.execute(f'DELETE FROM {self.RUNS_TABLE}')
-            cursor.execute(
-                "DELETE FROM sqlite_sequence WHERE name IN (?, ?)",
-                (self.RESULT_TABLE, self.RUNS_TABLE),
-            )
+            # sqlite_sequence is kept: run ids are never reused, because the upstream sync
+            # ledger, fault resolutions and the maintenance log refer to runs by id.
             con.commit()
 
     # ── Calibration validity ────────────────────────────────────────────────
@@ -763,11 +784,23 @@ class SQLiteDatabase(DatabaseInterface):
             cursor = con.cursor()
             cursor.execute(
                 f"SELECT run_id FROM {self.RUNS_TABLE} "
-                f"WHERE run_id > ? AND end_date IS NOT NULL AND end_date != 'None' AND result != 'UNKNOWN' "
+                f"WHERE run_id > ? AND end_date IS NOT NULL AND end_date NOT IN ('None', '') "
                 f"ORDER BY run_id ASC",
                 (int(after_run_id),),
             )
             return [int(r[0]) for r in cursor.fetchall()]
+
+    def list_completed_run_keys(self) -> list:
+        """``(run_id, run_uuid, start_date)`` of every completed run, to compare with the upstream ledger."""
+        with self._connect() as con:
+            rows = con.execute(
+                f"SELECT run_id, run_uuid, start_date FROM {self.RUNS_TABLE} "
+                "WHERE end_date IS NOT NULL AND end_date NOT IN ('None', '') ORDER BY run_id").fetchall()
+        return [(int(r[0]), r[1] or '', r[2] or '') for r in rows]
+
+    def max_run_id(self) -> int:
+        with self._connect() as con:
+            return int(con.execute(f'SELECT COALESCE(MAX(run_id), 0) FROM {self.RUNS_TABLE}').fetchone()[0])
 
     def list_config_history_after(self, after_id: int) -> list:
         return self.list_maintenance_operations_after(after_id)

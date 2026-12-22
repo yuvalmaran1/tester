@@ -23,7 +23,7 @@ const FILTER_INPUT_SX = {
 };
 
 export default function ResultsPage() {
-    const { isOnline, connecting } = useConnection();
+    const { isOnline, connecting, operatorName } = useConnection();
     const [runs, setRuns] = React.useState([]);
     const [loading, setLoading] = React.useState(true);
     const [filters, setFilters] = React.useState(EMPTY_FILTERS);
@@ -39,10 +39,10 @@ export default function ResultsPage() {
                 setRuns(sorted);
                 setLoading(false);
             })
-            .catch(() => setLoading(false));
+            .catch(() => { setRuns([]); setLoading(false); });
     }, [isOnline]);
 
-    React.useEffect(() => { if (isOnline) getState(); }, [isOnline, getState]);
+    React.useEffect(() => { if (isOnline) getState(); }, [isOnline, operatorName, getState]);
 
     const setFilter = (key, val) => setFilters(f => ({ ...f, [key]: val }));
 
