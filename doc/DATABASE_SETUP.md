@@ -155,7 +155,7 @@ No setup required. The database file will be created automatically if it doesn't
 
 ## Multiple Stations Sharing One Database
 
-Several test stations can write to the same **PostgreSQL** database. Every run records the station's `station_id` (from `station.json`, defaulting to the computer's hostname), its hostname and software versions, so the Runs and Tests pages can filter by station.
+Several test stations can write to the same **PostgreSQL** database. Every run records the station's `station_id` (from `station.json`, defaulting to the computer's hostname), its hostname and software versions, so the Runs and Analysis pages can filter by station.
 
 - Give each station a unique `station_id` in `station.json` (or in **Admin → Station Settings**).
 - Don't share a **SQLite** file between stations (e.g. on a network drive) — SQLite is not safe for concurrent writers over a network share.

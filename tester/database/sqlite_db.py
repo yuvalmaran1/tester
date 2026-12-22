@@ -408,6 +408,10 @@ class SQLiteDatabase(DatabaseInterface):
                            f"WHERE station_id IS NOT NULL AND station_id != '' ORDER BY station_id")
             return [row[0] for row in cursor.fetchall()]
 
+    def _select(self, sql: str, params=()) -> list:
+        with self._connect() as con:
+            return con.execute(sql, tuple(params)).fetchall()
+
     def query_test_results(self, query_params: dict) -> list:
         """Query test results with filters."""
         with self._connect() as con:

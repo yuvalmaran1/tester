@@ -350,40 +350,22 @@ def validate_entry(data: dict, categories: list[str]) -> tuple[dict | None, str]
 
 # ── PDF ─────────────────────────────────────────────────────────────────────
 
-_PDF_REPLACE = {'\u2192': '->', '\u2190': '<-', '\u2014': '-', '\u2013': '-', '\u00b7': '-'}
-
-
-def _pdf_text(value) -> str:
-    """Text safe for the bundled PDF font (no arrows or other glyphs it lacks)."""
-    s = str(value if value is not None else '')
-    for a, b in _PDF_REPLACE.items():
-        s = s.replace(a, b)
-    return s
-
 def render_pdf(*, entries: list[dict], calibrations: list[dict], station: dict, start: str = '',
                end: str = '', company_name: str = '') -> bytes:
     """Printable station maintenance report (A4 portrait, styled to match TestReport)."""
-    import os
     from reportlab.lib import colors
-    from reportlab.lib.enums import TA_CENTER, TA_LEFT
-    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.enums import TA_CENTER
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
-    from reportlab.pdfgen import canvas as pdfcanvas
-    from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from reportlab.platypus import PageBreak, Paragraph, Spacer, Table, TableStyle
     from xml.sax.saxutils import escape
 
     from .TestReport import TestReport
-    from .pdf_images import PdfLogo
+    from .pdf_page import PdfPage, pdf_text as _pdf_text
     TestReport._register_pdf_fonts()
     font, bold = TestReport.PDF_FONT, TestReport.PDF_FONT_BOLD
 
-    sec_cls = str(station.get('security_classification') or '')
-    corp_cls = str(station.get('corporate_classification') or '')
-    has_classification = bool(sec_cls or corp_cls)
-    report_footer = str(station.get('report_footer') or '')
     is_demo = bool(station.get('demo_mode'))
-    company_logo_path = str(station.get('company_logo') or '')
     tester_name = str(station.get('tester') or 'Tester')
     station_id_str = str(station.get('station_id') or '-')
     generated = datetime.now().strftime('%d %b %Y, %H:%M')
@@ -402,40 +384,11 @@ def render_pdf(*, entries: list[dict], calibrations: list[dict], station: dict, 
     table_header = ParagraphStyle('MntTH', parent=body, fontName=bold, fontSize=7.8, leading=9.6,
                                   textColor=colors.white, alignment=TA_CENTER)
     small = ParagraphStyle('MntSmall', parent=body, fontSize=7.5, leading=9.5, textColor=colors.HexColor('#64748b'))
-    footer_style = ParagraphStyle('MntFooter', parent=body, fontSize=6.2, leading=7.4,
-                                  textColor=colors.HexColor('#64748b'), alignment=TA_LEFT)
 
     def P(t, st=body):
         return Paragraph(escape(_pdf_text(t)), st)
 
-    footer_para = None
-    footer_h = 0.0
-    if report_footer:
-        footer_para = Paragraph(escape(_pdf_text(report_footer)), footer_style)
-        _, footer_h = footer_para.wrap(content_width, 40 * mm)
-    footer_bottom = 3.5 * mm
-    footer_meta_y = (footer_bottom + footer_h + 2.0 * mm) if footer_para is not None else 5.5 * mm
-    footer_line_y = (footer_meta_y + 3.4 * mm) if footer_para is not None else 9.0 * mm
-    bottom_margin = (footer_line_y + 3.0 * mm) if footer_para is not None else 14 * mm
-
-    buf = io.BytesIO()
-    doc = SimpleDocTemplate(
-        buf,
-        pagesize=A4,
-        leftMargin=12 * mm,
-        rightMargin=12 * mm,
-        topMargin=(28 * mm if has_classification else 25 * mm),
-        bottomMargin=bottom_margin,
-        title=f"Maintenance Report - {tester_name} ({station_id_str})",
-        author=company_name or tester_name,
-    )
-
-    logo = PdfLogo.load(company_logo_path, 38 * mm, 9.5 * mm)
-
-    subtitle_parts = ["Station Maintenance Report"]
-    if station.get('report_form_version'):
-        subtitle_parts.append(f"Form Version {station['report_form_version']}")
-    header_subtitle = "  |  ".join(subtitle_parts)
+    page = PdfPage(station, 'Station Maintenance Report', f'PERIOD: {period}  |  {generated}', company_name)
 
     def pill(text, fg, bg):
         st = ParagraphStyle(f"Pill_{text}", parent=label_style, fontName=bold, fontSize=7.0, leading=8.5,
@@ -699,80 +652,4 @@ def render_pdf(*, entries: list[dict], calibrations: list[dict], station: dict, 
     else:
         story.append(P('No maintenance or station events recorded in this period.', small))
 
-    def add_page_chrome(canvas, d):
-        canvas.saveState()
-        page_w, page_h = A4
-        header_top = page_h - 6.0 * mm
-        if has_classification:
-            cls_parts = [
-                f"{prefix}: {val}"
-                for prefix, val in (
-                    ('Security Classification', sec_cls),
-                    ('Corporate Classification', corp_cls),
-                )
-                if val
-            ]
-            canvas.setFillColor(colors.HexColor('#475569'))
-            canvas.setFont(font, 7.6)
-            canvas.drawCentredString(page_w / 2.0, page_h - 7.5 * mm, '   |   '.join(cls_parts))
-            header_top = page_h - 10.5 * mm
-
-        header_h = 11.5 * mm
-        header_line_y = header_top - header_h
-        text_x = d.leftMargin
-        if logo is not None:
-            logo_y = header_line_y + (header_h - logo.height) / 2.0 + 0.6 * mm
-            logo.draw(canvas, d.leftMargin, logo_y)
-            text_x = d.leftMargin + logo.width + 3.5 * mm
-
-        canvas.setFillColor(colors.HexColor('#111827'))
-        canvas.setFont(bold, 11.5)
-        canvas.drawString(text_x, header_top - 4.8 * mm, _pdf_text(tester_name))
-        canvas.setFillColor(colors.HexColor('#64748b'))
-        canvas.setFont(font, 7.4)
-        sub_line = f"{company_name}  |  {header_subtitle}" if company_name else header_subtitle
-        canvas.drawString(text_x, header_top - 8.8 * mm, _pdf_text(sub_line))
-
-        right_x = page_w - d.rightMargin
-        canvas.setFillColor(colors.HexColor('#334155'))
-        canvas.setFont(bold, 7.2)
-        canvas.drawRightString(right_x, header_top - 4.2 * mm, _pdf_text(f"STATION: {station_id_str}"))
-        canvas.setFillColor(colors.HexColor('#64748b'))
-        canvas.setFont(font, 7.2)
-        canvas.drawRightString(right_x, header_top - 8.4 * mm, _pdf_text(f"PERIOD: {period}  |  {generated}"))
-
-        canvas.setStrokeColor(colors.HexColor('#4f46e5'))
-        canvas.setLineWidth(1.3)
-        canvas.line(d.leftMargin, header_line_y, right_x, header_line_y)
-
-        canvas.setStrokeColor(colors.HexColor('#dbe3ef'))
-        canvas.setLineWidth(0.5)
-        canvas.line(d.leftMargin, footer_line_y, page_w - d.rightMargin, footer_line_y)
-        canvas.setFillColor(colors.HexColor('#64748b'))
-        canvas.setFont(font, 7.6)
-        left_parts = [p for p in (company_name, tester_name, f"Station {station_id_str}") if p]
-        canvas.drawString(d.leftMargin, footer_meta_y, '  |  '.join(left_parts))
-        canvas.drawRightString(page_w - d.rightMargin, footer_meta_y, f"Page {d.page}")
-        if footer_para is not None:
-            footer_para.drawOn(canvas, d.leftMargin, footer_bottom)
-        canvas.restoreState()
-
-    class _DemoOverlayCanvas(pdfcanvas.Canvas):
-        def showPage(self):
-            if is_demo:
-                page_w, page_h = A4
-                self.saveState()
-                self.translate(page_w / 2.0, page_h / 2.0)
-                self.rotate(35)
-                if hasattr(self, 'setFillAlpha'):
-                    self.setFillAlpha(0.18)
-                self.setFillColor(colors.HexColor('#dc2626'))
-                self.setFont(bold, 72)
-                self.drawCentredString(0, 8 * mm, 'DEMO')
-                self.setFont(bold, 18)
-                self.drawCentredString(0, -10 * mm, 'SIMULATED STATION')
-                self.restoreState()
-            super().showPage()
-
-    doc.build(story, onFirstPage=add_page_chrome, onLaterPages=add_page_chrome, canvasmaker=_DemoOverlayCanvas)
-    return buf.getvalue()
+    return page.build(story, f"Maintenance Report - {tester_name} ({station_id_str})")

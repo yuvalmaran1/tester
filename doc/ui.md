@@ -170,30 +170,66 @@ Click **Refresh** (top right) to reload the list.
 
 ---
 
-## Tests (`/test-query`)
+## Analysis (`/test-query`)
 
-A cross-run analysis view for querying and visualising historical test results for specific test cases.
+Yield, statistics and findings across many runs of one device. The page opens with the device tested last and the last 90 days; nothing has to be selected first. The selection is part of the address, so a view can be bookmarked or sent to a colleague, and the browser's Back button works.
 
-### Filter panel
+### Selection
 
-Select which data to retrieve using multi-select drop-downs:
-
-| Filter | Description |
+| Field | Description |
 |---|---|
-| **Test Names** | One or more test case names (populated from the database). At least one is required to run a query. |
-| **Programs** | Limit results to specific programs. |
-| **Devices Under Test** | Limit results to specific DUTs. |
-| **Results** | Limit to specific outcomes (PASS, FAIL, ERROR, SKIPPED, ABORTED). |
-| **Start Date / End Date** | Date range filter. |
+| **Device** | One DUT at a time: statistics of different products do not mix. |
+| **Period** | A preset or your own dates. |
+| **Programs / Stations** | Nothing checked means all. |
+| **Compare by** | Splits the yield and each test's readings: station, program, tester version, operator, day, week, month, serial number prefix, or any value recorded with `RunMetadata` (for example `batch`). |
+| **More options → Batch** | How many of the first characters of the serial number identify the batch. |
+| **More options → Count** | *First result of each unit* (default): retests of failing units do not distort the statistics. *All results* counts everything. |
+| **More options → Run kinds** | Production runs only, unless you choose others. |
+| **More options → Include demo runs** | Runs made in demo mode are left out unless this is checked. |
 
-Click **Query Results** to fetch matching records. Click **Clear** to reset all filters.
+Runs without a serial number count as separate units, so their retests cannot be recognised.
 
-### Histograms
+### Findings
 
-For each selected test name, a histogram is rendered above the results table (for numeric, bool, string, and passfail types). The histogram shows the distribution of outcomes or values across all matching runs — useful for spotting drift, systematic failures, or margin issues.
+The page looks for the following by itself and lists the most important first. Each finding says what was seen and what to check; **Show …** opens the test.
 
-### Results table
+| Finding | Reported when |
+|---|---|
+| Differs by batch / station / program / version | The averages differ, chance is an unlikely explanation, and the difference is at least 10 % of the limit range or three standard deviations. |
+| Varies more in one group | One group's standard deviation is at least twice the usual one. |
+| Fails more often for one group | At least twice the failure rate of the others (tests and first-pass yield). |
+| Drifts up / down | The readings follow a trend over the period. When it applies, the days until the average reaches the limit are estimated. |
+| Little margin | Ppk is below 1.33 (below 1.0: high). If the spread would allow more, it says that the average is off centre. |
+| Often passes when tested again | At least three units, and 30 % of the retested ones, failed the test and then passed it. |
+| The measurement itself varies a lot | Testing the same unit again changes the reading by more than 30 % of the limit range. |
+| Unusual unit passed | A passing reading is far from all others (more than six robust standard deviations). |
+| Causes most failures, ends in errors, often skipped | Where to start, station problems, and untested units. |
+| Always reads the same | Every reading is identical: the test may not measure at all. |
+| Limit not set, limits changed, limits very wide | Hints about the configuration. A missing limit counts as 0. |
+| Never failed | No failure in at least 100 units, with good margin, and how much time these tests take. **Candidates to review only:** the data cannot tell whether a requirement, a standard or safety calls for a test. |
+| Measure the same thing, never fails on its own | Two tests that always agree. |
 
-Below the histograms, a flat table lists every individual test result matching the filters, with columns for Run ID, Program, DUT, Suite, Test Name, Result, Value, Unit, and Timestamp. Numeric2d results include the interactive plot inline.
+Findings are hints where to look, not proof of a cause. Most need at least 20 to 30 units, and groups need 5 results each.
 
-Results are excluded from setup and cleanup test cases — only regular test cases are shown here.
+To compare batches, record the batch with each run:
+
+```python
+from tester.TestUtil import RunMetadata
+RunMetadata().set("batch", "2026-31")
+```
+
+### Yield and tests
+
+*First-pass yield* is the share of units whose first finished run passed; *final yield* uses their last run. A unit counts once per program, and aborted runs are left out. The range in small print shows how far the true yield may be from the measured one.
+
+The table lists every test. Click a column title to sort, for example **Ppk** for the least margin or **Time** for the slowest test. *Within limits* shows where the readings lie between the limits.
+
+### One test
+
+Click a test for its histogram with the limits, its readings over time (click one to open that run's report), a comparison of the groups and the single results. 2D tests show their latest 30 curves with the limits.
+
+### Reports and exports
+
+**PDF report** and **HTML report** contain the current selection: yield, findings, all tests, and charts of the tests with findings (see [Reports](reports.md#test-analysis-report)). Opened from a test, they cover only that test. **Statistics (CSV)** has one row per test and **All results (CSV)** every single result with full precision, for Excel or other tools.
+
+Setup and cleanup steps are not included. With automatic retries only the last attempt is stored.

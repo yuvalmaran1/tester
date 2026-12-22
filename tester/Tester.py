@@ -43,6 +43,7 @@ from .DutConfig import (
 )
 from .RunExecutor import RunExecutorMixin
 from .StateManager import StateManagerMixin
+from .AnalysisManager import AnalysisMixin
 from .CalibrationManager import CalibrationMixin
 from .StationHealth import HealthMixin, parse_downtime_reasons
 from .Calibration import CalibrationRequiredError, parse_calibrations
@@ -57,7 +58,7 @@ _acting_operator: ContextVar[tuple | None] = ContextVar('tester_acting_operator'
 _REQUESTER = object()
 
 
-class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin, ABC):
+class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin, AnalysisMixin, ABC):
     __metaclass__ = ABCMeta
     DEFAULT_REPORT_PATH = './report.html'
     ADMIN_DEFAULT_SERIAL_NUMBER = '0000'
@@ -196,6 +197,11 @@ class Tester(RunExecutorMixin, StateManagerMixin, CalibrationMixin, HealthMixin,
         self.interface.report_fault_handler = self._report_fault_handler
         self.interface.resolve_fault_handler = self._resolve_fault_handler
         self.interface.maintenance_report_handler = self._maintenance_report_handler
+        self.interface.analysis_options_handler = self._analysis_options_handler
+        self.interface.analysis_handler = self._analysis_handler
+        self.interface.analysis_test_handler = self._analysis_test_handler
+        self.interface.analysis_report_handler = self._analysis_report_handler
+        self.interface.analysis_csv_handler = self._analysis_csv_handler
         self.interface.get_health_handler = self._get_health_handler
         self.interface.downtime_handler = self._downtime_handler
         self.upstream_sync = UpstreamSyncManager(self.db, self.station_config, self.station_id)

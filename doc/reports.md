@@ -142,3 +142,22 @@ Result colours are preserved in both formats:
 | ABORTED | Purple `#a78bfa` |
 
 The HTML report is fully responsive and renders on mobile screens. The PDF uses **portrait A4** pages: all summary, DUT, program, station, classification, and traceability information fits neatly on Page 1, and **Detailed Test Results** start cleanly on Page 2 with dynamically sized legal footers so notice text never overlaps page numbers.
+
+---
+
+## Test Analysis Report
+
+The Analysis page makes a report about many runs instead of one, as PDF or HTML, for the current selection or for one test. It uses the same company logo, classification, form version, footer text and demo watermark as the run report, and the HTML version has the same light/dark switch. It is one self-contained file and needs no internet connection.
+
+It contains the selection (device, period, programs, stations, what was counted), yield figures, notes about the data, findings, yield over time and by group, the statistics of every test, charts of the tests with findings of high or medium priority (20 at most), and how the numbers were calculated.
+
+| Endpoint (login required) | Returns |
+|---|---|
+| `GET /api/analysis/report.pdf`, `GET /api/analysis/report.html` | The report. `download=1` downloads it instead of showing it. |
+| `GET /api/analysis/export.csv` | One row per test, or every result with `what=results`. |
+
+Query parameters: `dut` (default: the one tested last), `period` (days or `all`, default 90) or `start` / `end` (`YYYY-MM-DD`), `program`, `station` and `kind` (repeat for several), `group_by` (`station`, `program`, `version`, `operator`, `day`, `week`, `month`, `serial`, `meta:<key>`), `serial_prefix`, `mode` (`first` or `all`), `demo=1`, and `suite` + `name` for one test. Example, a weekly report made by a script:
+
+```bash
+curl -u user:password "http://station:5050/api/analysis/report.pdf?dut=Widget&period=7&group_by=meta:batch" -o weekly.pdf
+```

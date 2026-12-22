@@ -182,6 +182,112 @@ class DatabaseInterface(ABC):
         """Query test results with filters."""
         pass
 
+    #: Results one analysis may load; more than this and only the newest runs are used.
+    ANALYSIS_MAX_RESULTS = 400_000
+    ANALYSIS_RUN_COLS = ('run_id', 'program', 'station_id', 'tester_ver', 'operator', 'serial_number', 'result',
+                         'start_date', 'end_date', 'metadata', 'program_modified')
+    ANALYSIS_RESULT_COLS = ('run_id', 'date', 'suite', 'name', 'tolerance', 'value', 'unit', 'result',
+                            'result_type', 'role', 'display')
+
+    def _select(self, sql: str, params=()) -> list:
+        """Rows of a SELECT written with ``?`` placeholders (each backend translates them)."""
+        raise NotImplementedError
+
+    @staticmethod
+    def _analysis_where(query) -> tuple:
+        """WHERE clause on ``runs r`` for an :class:`~tester.Analysis.AnalysisQuery`."""
+        where, params = ['r.dut = ?', 'r.end_date IS NOT NULL'], [query.dut]
+        for col, values in (('r.program', query.programs), ('r.station_id', query.stations),
+                            ("COALESCE(NULLIF(r.run_kind, ''), 'production')", query.kinds)):
+            if values:
+                where.append(f"{col} IN ({', '.join('?' * len(values))})")
+                params.extend(values)
+        if query.start:
+            where.append('r.start_date >= ?')
+            params.append(query.start)
+        if query.end:
+            where.append('r.start_date <= ?')
+            params.append(query.end + ' 23:59:59.999999')
+        if not query.demo:
+            where.append("COALESCE(r.lock_status, '') <> 'demo'")
+        return ' AND '.join(where), params
+
+    def load_analysis(self, query, suite: str | None = None, name: str | None = None) -> tuple:
+        """Finished runs matching *query* and their results, as dicts for ``tester.Analysis``.
+
+        With *suite* and *name* only the results of that test. Returns ``(runs, results,
+        since)``; *since* is the start of the first run used when there were too many.
+        The large columns (log, attachment, 2D curves) are not read.
+        """
+        where, params = self._analysis_where(query)
+        since, total = '', 0
+        counts = self._select(f'''SELECT r.start_date, COUNT(res.run_id) FROM {self.RUNS_TABLE} r
+            LEFT JOIN {self.RESULT_TABLE} res ON res.run_id = r.run_id WHERE {where}
+            GROUP BY r.run_id, r.start_date ORDER BY r.start_date DESC''', params)
+        for start_date, n in counts:
+            total += n
+            if total > self.ANALYSIS_MAX_RESULTS and since:
+                where += ' AND r.start_date >= ?'
+                params = params + [since]
+                break
+            since = start_date
+        else:
+            since = ''
+        runs = self._select(f"SELECT {', '.join('r.' + c for c in self.ANALYSIS_RUN_COLS)} "
+                            f"FROM {self.RUNS_TABLE} r WHERE {where}", params)
+        cols = ', '.join("CASE WHEN res.result_type = 'numeric' THEN res.value ELSE '' END" if c == 'value'
+                         else 'res.' + c for c in self.ANALYSIS_RESULT_COLS)
+        only = ''
+        if name is not None:
+            only = " AND COALESCE(res.suite, '') = ? AND res.name = ? AND COALESCE(res.role, 'testcase') = 'testcase'"
+            params = params + [suite or '', name]
+        results = self._select(f'''SELECT {cols} FROM {self.RESULT_TABLE} res
+            JOIN {self.RUNS_TABLE} r ON res.run_id = r.run_id WHERE {where}{only}
+            ORDER BY res.result_id''', params)
+        return ([dict(zip(self.ANALYSIS_RUN_COLS, r)) for r in runs],
+                [dict(zip(self.ANALYSIS_RESULT_COLS, r)) for r in results], since)
+
+    def load_curves(self, run_ids: list, suite: str, name: str) -> list:
+        """The 2D results of one test in these runs, newest first."""
+        if not run_ids:
+            return []
+        cols = ('run_id', 'tolerance', 'value', 'result', 'display')
+        rows = self._select(f"""SELECT {', '.join(cols)} FROM {self.RESULT_TABLE}
+            WHERE run_id IN ({', '.join('?' * len(run_ids))}) AND COALESCE(suite, '') = ? AND name = ?
+            AND result_type = 'numeric2d' ORDER BY result_id DESC""", [*run_ids, suite or '', name])
+        return [dict(zip(cols, r)) for r in rows]
+
+    def analysis_options(self) -> list:
+        """DUTs with recorded runs, most recently tested first, with what can be selected for each."""
+        rows = self._select(f'''SELECT dut, program, station_id, COALESCE(NULLIF(run_kind, ''), 'production'),
+                CASE WHEN lock_status = 'demo' THEN 1 ELSE 0 END, COUNT(*), MIN(start_date), MAX(start_date)
+            FROM {self.RUNS_TABLE} WHERE end_date IS NOT NULL
+            GROUP BY dut, program, station_id, COALESCE(NULLIF(run_kind, ''), 'production'),
+                CASE WHEN lock_status = 'demo' THEN 1 ELSE 0 END''')
+        duts = {}
+        for dut, program, station, kind, demo, n, first, last in rows:
+            d = duts.setdefault(dut, {'dut': dut, 'programs': set(), 'stations': set(), 'kinds': set(),
+                                      'runs': 0, 'demo_runs': 0, 'first': first, 'last': last})
+            d['programs'].add(program or '')
+            d['stations'].add(station or '')
+            d['kinds'].add(kind)
+            d['demo_runs' if demo else 'runs'] += n
+            d['first'], d['last'] = min(d['first'] or '', first or ''), max(d['last'] or '', last or '')
+        for d in duts.values():
+            keys = set()
+            for (text,) in self._select(f'''SELECT metadata FROM {self.RUNS_TABLE} WHERE dut = ? AND metadata IS NOT NULL
+                    AND metadata <> '' ORDER BY run_id DESC LIMIT 200''', (d['dut'],)):
+                try:
+                    meta = std_json.loads(text)
+                except (TypeError, ValueError):
+                    continue
+                keys |= {k for k, v in meta.items() if isinstance(v, (str, int, float))
+                         and not k.startswith(('_', 'calibration'))} if isinstance(meta, dict) else set()
+            d['metadata'] = sorted(keys)
+            for k in ('programs', 'stations', 'kinds'):
+                d[k] = sorted(d[k] - {''})
+        return sorted(duts.values(), key=lambda d: d['last'] or '', reverse=True)
+
     def _build_query_filters(self, query_params: dict, param_placeholder: str = '?') -> tuple:
         """Build query filters and parameters for test results query.
 

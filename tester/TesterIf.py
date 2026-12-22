@@ -160,6 +160,11 @@ class TesterIf:
         self.report_fault_handler = None
         self.resolve_fault_handler = None
         self.maintenance_report_handler = None
+        self.analysis_options_handler = None
+        self.analysis_handler = None
+        self.analysis_test_handler = None
+        self.analysis_report_handler = None
+        self.analysis_csv_handler = None
         self.register_request('connect', self._connect_handler)
         self.register_request('disconnect', self._disconnect_handler)
         self.register_request(TesterRequest.StartRun.value, self._start_run_handler)
@@ -257,6 +262,12 @@ class TesterIf:
         self._add_endpoint(endpoint='/api/maintenance/faults', endpoint_name='/api/maintenance/faults', methods=['POST'], handler=self._report_fault_endpoint)
         self._add_endpoint(endpoint='/api/maintenance/faults/<fault_id>/resolve', endpoint_name='/api/maintenance/faults/resolve', methods=['POST'], handler=self._resolve_fault_endpoint)
         self._add_endpoint(endpoint='/api/maintenance/report.pdf', endpoint_name='/api/maintenance/report', methods=['GET'], handler=self._maintenance_report_endpoint)
+        for path, name, args in (('', 'analysis_handler', ()), ('/options', 'analysis_options_handler', ()),
+                                 ('/test', 'analysis_test_handler', ()), ('/export.csv', 'analysis_csv_handler', ()),
+                                 ('/report.pdf', 'analysis_report_handler', ('pdf',)),
+                                 ('/report.html', 'analysis_report_handler', ('html',))):
+            self._add_endpoint(endpoint=f'/api/analysis{path}', endpoint_name=f'/api/analysis{path}', methods=['GET'],
+                               handler=self._analysis_endpoint(name, *args), login=True)
         self._add_endpoint(endpoint='/api/app/shutdown', endpoint_name='/api/app/shutdown', methods=['POST'], handler=self._shutdown_app_endpoint)
         self._add_endpoint(endpoint='/api/health', endpoint_name='/api/health', methods=['GET'], handler=self._get_health_endpoint)
         self._add_endpoint(endpoint='/api/health/downtime', endpoint_name='/api/health/downtime', methods=['POST'], handler=self._downtime_endpoint)
@@ -449,6 +460,25 @@ class TesterIf:
         disposition = 'attachment' if request.args.get('download') else 'inline'
         resp.headers['Content-Disposition'] = f'{disposition}; filename="{extra}"'
         return resp
+
+    def _analysis_endpoint(self, name, *extra):
+        """Endpoint for one of the ``analysis_*`` handlers: JSON, or a file to show or download."""
+        def endpoint():
+            handler = getattr(self, name)
+            if not handler:
+                return self._json_response({"error": "Not configured"}, 503)
+            try:
+                answer = handler(request.args, *extra)
+            except ValueError as e:
+                return self._json_response({"error": str(e)}, 400)
+            if len(answer) == 2:
+                return self._json_response(*answer)
+            content, mimetype, filename = answer
+            resp = Response(content, mimetype=mimetype)
+            disposition = 'attachment' if request.args.get('download') or mimetype == 'text/csv' else 'inline'
+            resp.headers['Content-Disposition'] = f'{disposition}; filename="{filename}"'
+            return resp
+        return endpoint
 
     def _get_sync_status_endpoint(self):
         if not self.get_sync_status_handler:
