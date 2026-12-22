@@ -5,7 +5,10 @@
 ```
 Tester (ABC)                          tester/Tester.py
   ├── RunExecutorMixin                tester/RunExecutor.py
-  └── StateManagerMixin              tester/StateManager.py
+  ├── StateManagerMixin               tester/StateManager.py
+  ├── CalibrationMixin                tester/CalibrationManager.py
+  ├── HealthMixin                     tester/StationHealth.py
+  └── AnalysisMixin                   tester/AnalysisManager.py
         │
         ├── TestDB                   tester/TestDB.py
         │     └── DatabaseInterface  tester/database/base.py
@@ -36,7 +39,7 @@ Tester (ABC)                          tester/Tester.py
 
 ## Tester Decomposition
 
-`Tester` is split into three classes via Python mixins to keep the code manageable:
+`Tester` is split into several Python mixins to keep the code manageable:
 
 ### `RunExecutorMixin` (`RunExecutor.py`)
 
@@ -54,6 +57,34 @@ UI state construction and Socket.IO emission:
 - `_generate_state()` — full state rebuild (called on connect)
 - `_update_tester()` / `_update_dut()` / `_update_program()` / `_update_run()` — partial state pushes
 - `_timer_update()` — fires every 500 ms during a run to push elapsed time
+
+### `CalibrationMixin` (`CalibrationManager.py`)
+
+Calibrations, self-tests, verifications, faults and the software release check:
+- `refresh_calibrations()` — recomputes every declared calibration (`tester/Calibration.py`) from the program runs in the database, re-reads open faults and the software state; runs at init, after each run, on reload and every `CALIBRATION_REFRESH_S`
+- `_check_calibrations_for_run()` — raises `CalibrationRequiredError` when a required calibration is not valid, a blocking fault is open or the software is modified; an admin one-run override records the run as INVALID
+- state changes go to the `calibration_state` table and `config_history`
+
+### `HealthMixin` (`StationHealth.py`)
+
+Station health indicators (daily rollups in `health_daily`), downtime reasons, and the Admin → Station Health data (`/api/health`).
+
+### `AnalysisMixin` (`AnalysisManager.py`)
+
+Back end of the Analysis page: runs the pure statistics in `tester/Analysis.py` on database rows and builds the PDF/HTML reports (`tester/AnalysisReport.py`).
+
+### Supporting modules
+
+| Module | Purpose |
+|---|---|
+| `Calibration.py` | `calibrations` declarations from `duts.json` and the validity computation |
+| `Maintenance.py` | Maintenance log (runs, calibration events, faults, manual entries) and its PDF report |
+| `ReferenceUnits.py` | Reference (golden) units declared in `duts.json` and their checks |
+| `SoftwareIntegrity.py` | Compares installed files against `release-manifest.json` (verified / modified / development) |
+| `StationLock.py` | Locks `station.json` (hash seal) and detects drift; the software is covered by `SoftwareIntegrity` |
+| `Sessions.py` | Per-browser login sessions |
+| `UpstreamSync.py` | Sync from the local SQLite database to a central PostgreSQL server |
+| `pdf_page.py`, `pdf_images.py` | Shared PDF page layout and logo/image loading (PNG, JPEG, SVG) |
 
 ### `Tester` (`Tester.py`)
 

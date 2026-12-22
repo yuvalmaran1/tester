@@ -27,6 +27,16 @@ The Tester Framework provides the scaffolding for production and lab test statio
 - Lab regression suites for embedded hardware
 - Any scenario requiring a repeatable, structured test sequence with a live operator UI and historical data
 
+**Main features:**
+- **Test execution** — numeric, string, boolean, pass/fail and X/Y (2-D) results with tolerances, retries, abort-on-failure, operator dialogs and attachments; display precision per test (`decimals` / `x_decimals`).
+- **Traceability** — every run stores serial number, operator, station, software versions, configuration hashes, run kind and stop reason; HTML/PDF reports.
+- **Calibrations, self-tests and verifications** — declared in `duts.json` with validity in days and/or runs; tests that require them are blocked until they pass (with an audited admin override).
+- **Maintenance** — faults that take the station out of service, a maintenance log with manual entries, and a printable maintenance report.
+- **Station integrity** — station-settings lock with drift detection, and a software release check that blocks runs on modified installations.
+- **Reference units, station health and downtime reasons** for fleet monitoring; optional upstream sync to a central PostgreSQL database.
+- **Analysis** — yield, capability and group comparisons across runs, with PDF/HTML reports.
+- **Tools** — DUT editor for `duts.json`, manual instrument control, and a Windows offline installer with a generated PDF user manual.
+
 ## Concepts
 
 | Term | What it is |
@@ -165,10 +175,10 @@ Open `http://localhost:5050` — select the DUT, select the program, press **Run
 
 | Document | Contents |
 |---|---|
-| [User Guide](doc/user-guide.md) | Subclassing Tester, `duts.json` reference, writing test cases |
+| [User Guide](doc/user-guide.md) | Subclassing Tester, `duts.json` reference, writing test cases, calibrations, faults, software release check |
 | [Test Result Types](doc/test-result-types.md) | All five result types with full examples |
 | [Utilities](doc/utilities.md) | Dialogs, file attachments, comments, logging |
-| [User Interface](doc/ui.md) | Dashboard, manual controls, run history, and test query views |
+| [User Interface](doc/ui.md) | Dashboard, runs, analysis, maintenance, admin pages, DUT editor, banners |
 | [Manual Instrument Control](doc/manual-control.md) | Plugin API for operating ATE drivers manually from the web UI and REST API |
 | [Reports](doc/reports.md) | Generating HTML reports and what they contain |
 | [Windows Installer](doc/installer.md) | Packaging a tester as an offline installer with a launcher window and PDF user manual; release workflow |

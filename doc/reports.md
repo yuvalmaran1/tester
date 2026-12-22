@@ -113,7 +113,9 @@ Results are grouped under full-width **Suite** header rows, each displaying its 
 | **Result** | Colour-coded badge |
 | **Comment** | Free-text comment from the test case |
 
-For **Numeric2d** test cases, a chart is rendered inline in the row immediately below the test result. HTML reports use an interactive Plotly chart; PDF reports use a printable vector chart in the same table position. Both show the measured curve (green) against min tolerance (blue dashed) and max tolerance (red dashed), with a shaded band between the limits.
+Numbers in Min / Value / Max are printed with the test's `decimals` when set (the PDF keeps trailing zeros, e.g. `3.300`); otherwise as measured. The full-precision value is stored in the database either way.
+
+For **Numeric2d** test cases, a chart is rendered inline in the row immediately below the test result. HTML reports use an interactive Plotly chart; PDF reports use a printable vector chart in the same table position. Both show the measured curve (green) against min tolerance (blue dashed) and max tolerance (red dashed), with a shaded band between the limits. The axis labels use `x_decimals` / `decimals`.
 
 ### Attachments section
 
