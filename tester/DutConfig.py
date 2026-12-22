@@ -15,6 +15,7 @@ from .StationConfig import write_json_file
 from .TestCase import TestCase
 from .TestProgram import RUN_KINDS
 from .Calibration import CalibrationDef
+from .TestConfig import parse_decimals
 from .Maintenance import parse_maintenance_categories
 from .ReferenceUnits import ReferenceUnit
 from .StationHealth import parse_downtime_reasons
@@ -131,6 +132,14 @@ def _check_retry(obj, path, errors):
     delay = obj.get('retry_delay', 0)
     if delay is not None and (isinstance(delay, bool) or not isinstance(delay, Number) or delay < 0):
         errors.append({'path': path, 'message': f"retry_delay must be a non-negative number, got {delay!r}"})
+
+
+def _check_decimals(obj, path, errors):
+    for key in ('decimals', 'x_decimals'):
+        try:
+            parse_decimals(obj.get(key), key)
+        except ValueError as e:
+            errors.append({'path': path, 'message': str(e)})
 
 
 def _check_class(module, name, path, label, errors, testcase=True):
@@ -282,6 +291,7 @@ def validate_dut_config(data) -> list:
                 if ts.get(hook):
                     _check_class(ts.get('module'), ts[hook], sp, f"Suite '{sname}' {hook}", errors)
             _check_retry(ts, sp, errors)
+            _check_decimals(ts, sp, errors)
             _check_requires(ts, sp, f"Suite '{sname}'", cal_ids, errors)
             for ti, tc in enumerate(ts.get('testcases', [])):
                 tp = sp + ['testcases', ti]
@@ -298,6 +308,7 @@ def validate_dut_config(data) -> list:
                 if isinstance(lo, Number) and isinstance(hi, Number) and lo > hi:
                     errors.append({'path': tp, 'message': f"Test case '{tname}': min is greater than max"})
                 _check_retry(tc, tp, errors)
+                _check_decimals(tc, tp, errors)
                 _check_requires(tc, tp, f"Test case '{tname}'", cal_ids, errors)
 
         programs = dut.get('programs', [])

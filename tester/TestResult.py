@@ -1,5 +1,6 @@
 from datetime import datetime
 from enum import Enum
+from numbers import Number
 from .TestConfig import TestConfig
 from abc import ABC, abstractmethod, abstractclassmethod, ABCMeta
 
@@ -31,6 +32,8 @@ class TestResult(ABC):
         self.skip: bool = config.skip
         self.unit = config.unit
         self.x_unit = config.x_unit
+        self.decimals = getattr(config, 'decimals', None)
+        self.x_decimals = getattr(config, 'x_decimals', None)
         self.attr = config.attr
         self.plot_data = {}
         self.role: str = "testcase"
@@ -51,8 +54,19 @@ class TestResult(ABC):
             "Result": self.result.name,
             "Comment": self.comment,
             "PlotData": self.plot_data,
-            "ResultType": getattr(self, 'result_type', 'unknown')
+            "ResultType": getattr(self, 'result_type', 'unknown'),
+            "Decimals": getattr(self, 'decimals', None),
+            # Unformatted number for statistics (histograms); "Value" is the display string
+            "RawValue": (float(self.value) if isinstance(self.value, Number) and not isinstance(self.value, bool)
+                         else None),
         }
+
+    @property
+    def display(self) -> dict:
+        """Display settings stored with the result (results.display) so old reports keep their format."""
+        return {k: v for k, v in (('decimals', getattr(self, 'decimals', None)),
+                                  ('x_decimals', getattr(self, 'x_decimals', None)),
+                                  ('x_unit', getattr(self, 'x_unit', '') or None)) if v is not None}
 
     def evaluate(self) -> None:
         result = TestResult.TestEval.ERROR

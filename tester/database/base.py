@@ -30,7 +30,7 @@ class DatabaseInterface(ABC):
     #: Version of the database schema this framework writes, stored in the
     #: ``schema_version`` table. Bump it whenever a table, column or index is added
     #: or changed, and describe the change in doc/DATABASE_SETUP.md ("Schema reference").
-    SCHEMA_VERSION = 2
+    SCHEMA_VERSION = 3
     SCHEMA_VERSION_TABLE = 'schema_version'
     #: Indexes created on start-up (``CREATE INDEX IF NOT EXISTS``) in both backends.
     INDEXES = (

@@ -179,13 +179,14 @@ The `schema_version` table holds a single row (`id = 1`): `version` (integer), `
 |---|---|
 | 1 | First versioned schema: adds `runs.run_uuid`, `runs.started_at`, `runs.ended_at`, `runs.reference`, the `schema_version` table and the indexes below. |
 | 2 | Adds the `health_daily` table (station health rollups). |
+| 3 | Adds `results.display` (JSON: `decimals`, `x_decimals`, `x_unit`) so reports show values as configured when the run was made. |
 
 ### Tables
 
 | Table | Key | Columns |
 |---|---|---|
 | `runs` | `run_id` | `tester`, `tester_ver`, `dut`, `dut_desc`, `dut_product_id`, `dut_image`, `program`, `program_desc`, `start_date`, `end_date`, `result`, `log` (JSON list, large), `attachment` (zip, large), `program_modified`, `program_attr` (JSON), `operator`, `serial_number`, `config_hash`, `station_config_hash`, `station_id`, `hostname`, `framework_version`, `python_version`, `os`, `metadata` (JSON), `abort_reason`, `aborted_by`, `lock_status`, `lock_details` (JSON), `run_kind`, `calibrations` (JSON), `software` (JSON), `reference` (JSON), `run_uuid`, `started_at`, `ended_at` |
-| `results` | `result_id` | `run_id`, `date`, `suite`, `name`, `tolerance` (JSON text), `value` (text; parse with `TestResultFactory`), `unit`, `result`, `comment`, `infoonly`, `skip`, `attr` (JSON), `result_type`, `role` (`testcase`, `setup`, `cleanup`) |
+| `results` | `result_id` | `run_id`, `date`, `suite`, `name`, `tolerance` (JSON text), `value` (text; parse with `TestResultFactory`), `unit`, `result`, `comment`, `infoonly`, `skip`, `attr` (JSON), `result_type`, `role` (`testcase`, `setup`, `cleanup`), `display` (JSON display settings: `decimals`, `x_decimals`, `x_unit`) |
 | `operators` | `operator_id` | `username` (unique), `display_name`, `password_hash`, `role`, `active` |
 | `station_locks` | `station_id` | `locked`, `locked_by`, `locked_at`, `note`, `manifest` (JSON), `last_seen_manifest` (JSON) |
 | `maintenance_operations` | `id` | `timestamp`, `station_id`, `operator`, `event_type`, `category`, `summary`, `asset`, `result`, `run_id`, `corrects_id`, `details` (JSON). Audit history and the maintenance log (append-only); includes `downtime_reason` and `db_backup` events. |

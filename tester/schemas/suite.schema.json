@@ -56,6 +56,18 @@
       "default": 0,
       "description": "Delay in seconds between suite retry attempts."
     },
+    "decimals": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 12,
+      "description": "Default display precision of this suite's test cases: digits after the decimal point for values and limits (Y axis for 2D results). Display only; full values are stored and evaluated."
+    },
+    "x_decimals": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 12,
+      "description": "Default display precision of the X axis of this suite's 2D results."
+    },
     "attr": {
       "type": "object",
       "additionalProperties": true,
@@ -158,6 +170,18 @@
           "minimum": 0,
           "default": 0,
           "description": "Delay in seconds between retry attempts."
+        },
+        "decimals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12,
+          "description": "Display precision: digits after the decimal point for the value and limits (Y axis of 2D results). Display only; the full value is stored and evaluated."
+        },
+        "x_decimals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12,
+          "description": "Display precision of the X axis of a 2D result."
         },
         "attr": {
           "type": "object",

@@ -53,6 +53,10 @@ class TestSuite:
             if debug_reload:
                 tc_mod = reload(tc_mod)
             tc = getattr(tc_mod, tc_d.get('test'))
+            if d.get('decimals') is not None and 'decimals' not in tc_d:
+                tc_d = {**tc_d, 'decimals': d['decimals']}       # suite default
+            if d.get('x_decimals') is not None and 'x_decimals' not in tc_d:
+                tc_d = {**tc_d, 'x_decimals': d['x_decimals']}
             tc_cfg = TestConfig.from_dict(tc_d)
             tc_cfg.attr = s.attr | tc_cfg.attr
             s.testcases.append(tc(tc_cfg, assets, s.name))

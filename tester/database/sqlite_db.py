@@ -20,8 +20,8 @@ class SQLiteDatabase(DatabaseInterface):
     RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by, lock_status, lock_details, run_kind, calibrations, software, reference, run_uuid, started_at, ended_at"
     RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number, station_id, abort_reason, aborted_by, lock_status, run_kind, run_uuid, started_at, ended_at"
     RESULT_TABLE = "results"
-    RESULT_COLS_DEF = "result_id integer primary key autoincrement, run_id integer, date text, suite text, name text, tolerance text, value text, unit text, result text, comment text, infoonly integer, skip integer, attr text, result_type text, role text"
-    RESULT_COLS = "run_id, date, suite, name, tolerance, value, unit, result, comment, infoonly, skip, attr, result_type, role"
+    RESULT_COLS_DEF = "result_id integer primary key autoincrement, run_id integer, date text, suite text, name text, tolerance text, value text, unit text, result text, comment text, infoonly integer, skip integer, attr text, result_type text, role text, display text"
+    RESULT_COLS = "run_id, date, suite, name, tolerance, value, unit, result, comment, infoonly, skip, attr, result_type, role, display"
     OPERATORS_TABLE = "operators"
     OPERATORS_COLS_DEF = "operator_id integer primary key autoincrement, username text unique not null, display_name text, password_hash text, role text default 'operator', active integer default 1"
     OPERATORS_COLS = "username, display_name, password_hash, role, active"
@@ -103,7 +103,7 @@ class SQLiteDatabase(DatabaseInterface):
                     needs_migration = True
             if self.RESULT_TABLE in existing_tables:
                 cursor.execute(f"PRAGMA table_info({self.RESULT_TABLE})")
-                if 'role' not in {col[1] for col in cursor.fetchall()}:
+                if not {'role', 'display'} <= {col[1] for col in cursor.fetchall()}:
                     needs_migration = True
             if self.STATION_LOCKS_TABLE in existing_tables:
                 cursor.execute(f"PRAGMA table_info({self.STATION_LOCKS_TABLE})")
@@ -177,6 +177,9 @@ class SQLiteDatabase(DatabaseInterface):
             if 'role' not in result_columns:
                 cursor.execute(f"ALTER TABLE {self.RESULT_TABLE} ADD COLUMN role text DEFAULT 'testcase'")
                 print("Added role column to existing database")
+            if 'display' not in result_columns:
+                cursor.execute(f"ALTER TABLE {self.RESULT_TABLE} ADD COLUMN display text")
+                print("Added display column to existing database")
 
             for name, table, cols in self.INDEXES:
                 cursor.execute(f"PRAGMA table_info({table})")
@@ -312,8 +315,9 @@ class SQLiteDatabase(DatabaseInterface):
             entities = (run_id, str(result.date), result.suite, result.name, json.dumps(result.tolerance),
                        str(result.value), result.unit, str(result.result), result.comment,
                        result.infoonly, result.skip, str(result.attr), result.result_type,
-                       getattr(result, 'role', 'testcase'))
-            cursor.execute(f'INSERT INTO {self.RESULT_TABLE}({self.RESULT_COLS}) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)', entities)
+                       getattr(result, 'role', 'testcase'),
+                       json.dumps(getattr(result, 'display', {}) or {}))
+            cursor.execute(f'INSERT INTO {self.RESULT_TABLE}({self.RESULT_COLS}) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', entities)
             con.commit()
 
     def get_run(self, run_id: int) -> TestRun:
@@ -411,7 +415,7 @@ class SQLiteDatabase(DatabaseInterface):
 
             # Build the query - join results with runs to get DUT and program info
             query = f'''
-                SELECT res.run_id, res.date, res.suite, res.name, res.tolerance, res.value, res.unit, res.result, res.comment, res.infoonly, res.skip, res.attr, res.result_type, res.role, r.dut, r.program, r.station_id, r.run_kind
+                SELECT res.run_id, res.date, res.suite, res.name, res.tolerance, res.value, res.unit, res.result, res.comment, res.infoonly, res.skip, res.attr, res.result_type, res.role, res.display, r.dut, r.program, r.station_id, r.run_kind
                 FROM {self.RESULT_TABLE} res
                 JOIN {self.RUNS_TABLE} r ON res.run_id = r.run_id
                 WHERE 1=1

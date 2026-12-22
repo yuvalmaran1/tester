@@ -312,6 +312,7 @@ Admins can also edit it from the browser with the [DUT Editor](ui.md#dut-editor-
           "setup":   "RailsSetup",    // optional
           "cleanup": "RailsCleanup",  // optional
           "attr": { "supply_voltage": 3.3 },
+          "decimals": 3,              // optional: default display precision of the suite's numeric tests
           "testcases": [
             {
               "name":      "3.3V Rail",
@@ -319,6 +320,7 @@ Admins can also edit it from the browser with the [DUT Editor](ui.md#dut-editor-
               "module":    "tests.power_tests",  // optional: overrides suite module
               "tolerance": { "min": 3.2, "max": 3.4 },
               "unit":      "V",
+              "decimals":  4,       // optional: digits after the point when shown (value and limits); overrides the suite
               "infoonly":  false,   // true → result is always INFOONLY, never PASS/FAIL
               "abortonfailure": false, // true → a FAIL/ERROR stops the run (cleanups still run)
               "skip":      false,   // true → skipped by default

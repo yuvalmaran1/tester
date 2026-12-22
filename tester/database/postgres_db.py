@@ -18,8 +18,8 @@ class PostgreSQLDatabase(DatabaseInterface):
     RUNS_COLS = "tester, tester_ver, dut, dut_desc, dut_product_id, dut_image, program, program_desc, start_date, end_date, result, log, attachment, program_modified, program_attr, operator, serial_number, config_hash, station_config_hash, station_id, hostname, framework_version, python_version, os, metadata, abort_reason, aborted_by, lock_status, lock_details, run_kind, calibrations, software, reference, run_uuid, started_at, ended_at"
     RUNS_REPORT_COLS = "run_id, dut, program, start_date, end_date, result, operator, serial_number, station_id, abort_reason, aborted_by, lock_status, run_kind, run_uuid, started_at, ended_at"
     RESULT_TABLE = "results"
-    RESULT_COLS_DEF = "result_id SERIAL PRIMARY KEY, run_id INTEGER, date TEXT, suite TEXT, name TEXT, tolerance TEXT, value TEXT, unit TEXT, result TEXT, comment TEXT, infoonly INTEGER, skip INTEGER, attr TEXT, result_type TEXT, role TEXT"
-    RESULT_COLS = "run_id, date, suite, name, tolerance, value, unit, result, comment, infoonly, skip, attr, result_type, role"
+    RESULT_COLS_DEF = "result_id SERIAL PRIMARY KEY, run_id INTEGER, date TEXT, suite TEXT, name TEXT, tolerance TEXT, value TEXT, unit TEXT, result TEXT, comment TEXT, infoonly INTEGER, skip INTEGER, attr TEXT, result_type TEXT, role TEXT, display TEXT"
+    RESULT_COLS = "run_id, date, suite, name, tolerance, value, unit, result, comment, infoonly, skip, attr, result_type, role, display"
     OPERATORS_TABLE = "operators"
     OPERATORS_COLS_DEF = "operator_id SERIAL PRIMARY KEY, username TEXT UNIQUE NOT NULL, display_name TEXT, password_hash TEXT, role TEXT DEFAULT 'operator', active BOOLEAN DEFAULT TRUE"
     OPERATORS_COLS = "username, display_name, password_hash, role, active"
@@ -136,6 +136,10 @@ class PostgreSQLDatabase(DatabaseInterface):
                 if not col_exists(self.RESULT_TABLE, 'role'):
                     cursor.execute(f"ALTER TABLE {self.RESULT_TABLE} ADD COLUMN role TEXT DEFAULT 'testcase'")
                     print("Added role column to existing PostgreSQL database")
+
+                if not col_exists(self.RESULT_TABLE, 'display'):
+                    cursor.execute(f'ALTER TABLE {self.RESULT_TABLE} ADD COLUMN display TEXT')
+                    print("Added display column to existing PostgreSQL database")
 
                 if not col_exists(self.RUNS_TABLE, 'serial_number'):
                     cursor.execute(f'ALTER TABLE {self.RUNS_TABLE} ADD COLUMN serial_number TEXT')
@@ -325,8 +329,9 @@ class PostgreSQLDatabase(DatabaseInterface):
                 entities = (run_id, result.date, result.suite, result.name, json.dumps(result.tolerance),
                            str(result.value), result.unit, str(result.result), result.comment,
                            result.infoonly, result.skip, str(result.attr), result.result_type,
-                           getattr(result, 'role', 'testcase'))
-                cursor.execute(f'INSERT INTO {self.RESULT_TABLE}({self.RESULT_COLS}) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)', entities)
+                           getattr(result, 'role', 'testcase'),
+                       json.dumps(getattr(result, 'display', {}) or {}))
+                cursor.execute(f'INSERT INTO {self.RESULT_TABLE}({self.RESULT_COLS}) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)', entities)
                 conn.commit()
         finally:
             self._return_connection(conn)
@@ -444,7 +449,7 @@ class PostgreSQLDatabase(DatabaseInterface):
             with conn.cursor() as cursor:
                 # Build the query - join results with runs to get DUT and program info
                 query = f'''
-                    SELECT res.run_id, res.date, res.suite, res.name, res.tolerance, res.value, res.unit, res.result, res.comment, res.infoonly, res.skip, res.attr, res.result_type, res.role, r.dut, r.program, r.station_id, r.run_kind
+                    SELECT res.run_id, res.date, res.suite, res.name, res.tolerance, res.value, res.unit, res.result, res.comment, res.infoonly, res.skip, res.attr, res.result_type, res.role, res.display, r.dut, r.program, r.station_id, r.run_kind
                     FROM {self.RESULT_TABLE} res
                     JOIN {self.RUNS_TABLE} r ON res.run_id = r.run_id
                     WHERE 1=1

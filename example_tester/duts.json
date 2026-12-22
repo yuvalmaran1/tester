@@ -15,6 +15,7 @@
                     "module": "tests.generic_tests",
                     "setup": "SuiteSetup",
                     "cleanup": "SuiteCleanup",
+                    "decimals": 3,
                     "testcases": [
                         {
                             "name": "3.3 V Rail (PSU)",
@@ -67,6 +68,7 @@
                             "module": "tests.power_tests",
                             "test": "IndependentVoltageTest",
                             "unit": "V",
+                            "decimals": 4,
                             "tolerance": {
                                 "min": 3.267,
                                 "max": 3.333
@@ -191,6 +193,8 @@
                             "test": "TemperatureSweepTest",
                             "unit": "°C",
                             "x_unit": "Sample",
+                            "decimals": 2,
+                            "x_decimals": 0,
                             "tolerance": {
                                 "min": -3.0,
                                 "max": 3.0

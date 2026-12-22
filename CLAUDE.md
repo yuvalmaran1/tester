@@ -99,6 +99,8 @@ TestRun           — in-progress run state; written to DB on completion
 - `PassFailTestResult` / `PassFailTestCase` — pass/fail with no measurement
 - `Numeric2dTestResult` / `Numeric2dTestCase` — X/Y array with per-point tolerance (renders a plot in the UI)
 
+Display precision: `decimals` (value/limits, Y axis) and `x_decimals` on test cases (suite value = default) — `TestConfig`, `format_number()`; display only (full value stored/evaluated, `to_dict()["RawValue"]` for statistics), persisted per result in `results.display` (schema v3) and passed to plots via `plot_data`.
+
 **Configuration files** (all JSON5-compatible via `pyjson5`):
 - `duts.json` — defines DUTs, test suites, programs, and their relationships
 - `setup.json` / `station.json` — station-specific hardware config, validated against a `StationConfig` Pydantic model
